@@ -17,7 +17,7 @@
     <script type="text/javascript">
         /* Статическая версия: все серверные функции (чат, переписка, сетевые
            партии) работают через основной сервер. Адрес можно поменять здесь. */
-        window.SERVER_API_URL = "https://easygames.moscow/WebForm4.aspx";
+        window.SERVER_API_URL = "http://83.167.106.49/WebForm4.aspx";
     </script>
   </head>
 <body>
@@ -395,7 +395,471 @@
         })();
     </script>
 
-    <script type="text/javascript">
+        <script type="text/javascript">
+    /* ============================================================
+       PeerNet — сетевой слой на WebRTC (PeerJS) без сервера.
+       Хост партии — создатель кода. Хаб общего чата — первый открывший.
+       ============================================================ */
+    (function () {
+        "use strict";
+        if (window.PN) return;
+        var PN = { Peer: null, ready: false, loading: false, waiters: [], failed: false, ridN: 0 };
+        PN.photos = {};
+        PN.pmQueue = [];
+        PN.pmFlush = null;
+        PN.pmOnLeave = null;
+        window.PN = PN;
+
+        function drain(fail) {
+            var w = PN.waiters.slice(); PN.waiters = [];
+            for (var i = 0; i < w.length; i++) { try { w[i](fail); } catch (e) {} }
+        }
+        PN.ensure = function (cb) {
+            if (PN.ready) { cb(false); return; }
+            PN.waiters.push(cb);
+            if (PN.loading) return;
+            PN.loading = true;
+            var urls = [
+                "https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js",
+                "https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"
+            ];
+            (function next(i) {
+                if (i >= urls.length) {
+                    PN.loading = false; PN.failed = true; drain(true); return;
+                }
+                var s = document.createElement("script");
+                s.src = urls[i];
+                s.onload = function () {
+                    PN.Peer = window.Peer || null;
+                    PN.loading = false;
+                    if (!PN.Peer) { PN.failed = true; drain(true); return; }
+                    PN.ready = true; drain(false);
+                };
+                s.onerror = function () { if (s.parentNode) s.parentNode.removeChild(s); next(i + 1); };
+                document.head.appendChild(s);
+            })(0);
+        };
+        PN.escPipe = function (s) { return String(s == null ? "" : s).split("|").join("\u01C0"); };
+        PN.hhmm = function (d) {
+            return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+        };
+        function code5() {
+            var A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", s = "";
+            for (var i = 0; i < 5; i++) s += A.charAt(Math.floor(Math.random() * A.length));
+            return s;
+        }
+        function parseParams(str) {
+            var parts = String(str).split("&"), op = parts.shift(), kv = {};
+            for (var i = 0; i < parts.length; i++) {
+                var p = parts[i].split("=");
+                kv[p[0]] = p.length > 1 ? decodeURIComponent(p.slice(1).join("=")) : "";
+            }
+            return { op: op, kv: kv };
+        }
+        PN.parseParams = parseParams;
+
+        PN.newPeer = function (id, onOpen, onFail) {
+            try {
+                var p = new PN.Peer(id || undefined, { debug: 0 });
+                var opened = false;
+                p.on("open", function () { if (opened) return; opened = true; onOpen(p); });
+                p.on("error", function (e) {
+                    if (opened) return;
+                    opened = true;
+                    try { p.destroy(); } catch (e2) {}
+                    if (onFail) onFail(e && e.type ? e.type : "error");
+                });
+            } catch (e) { if (onFail) onFail("error"); }
+        };
+
+        PN.request = function (sess, obj, cb, timeout) {
+            if (!sess.conn || !sess.conn.open) { cb(null); return; }
+            var r = "r" + (PN.ridN++);
+            sess.pend = sess.pend || {};
+            var done = false;
+            sess.pend[r] = function (d) { if (done) return; done = true; clearTimeout(tm); delete sess.pend[r]; cb(d); };
+            var tm = setTimeout(function () { if (!done) { done = true; delete sess.pend[r]; cb(null); } }, timeout || 9000);
+            try { sess.conn.send(JSON.stringify({ rid: r, d: obj })); }
+            catch (e) { if (!done) { done = true; clearTimeout(tm); delete sess.pend[r]; cb(null); } }
+        };
+        PN.hostDispatch = function (conn, raw, handler) {
+            var m; try { m = JSON.parse(raw); } catch (e) { return; }
+            if (m && m.rid) {
+                var resp; try { resp = handler(m.d) || { ok: false }; } catch (e) { resp = { ok: false, err: "Ошибка обработчика" }; }
+                try { conn.send(JSON.stringify({ rid: m.rid, r: resp })); } catch (e2) {}
+            }
+        };
+        PN.setupGuestData = function (conn, sessRef) {
+            conn.on("data", function (raw) {
+                var m; try { m = JSON.parse(raw); } catch (e) { return; }
+                if (m && m.rid) {
+                    if (sessRef.pend && sessRef.pend[m.rid]) { sessRef.pend[m.rid](m.r); }
+                } else if (m && m.push) {
+                    PN.onPush(m);
+                }
+            });
+        };
+        PN.onPush = function (m) {
+            if (m.push === "pm") { PN.pmQueue.push(m.line); if (PN.pmFlush) PN.pmFlush(); }
+        };
+        PN.shutdown = function () {
+            try { if (hubSess && hubSess.peer) hubSess.peer.destroy(); } catch (e) {}
+            try { if (pmSess && pmSess.peer) pmSess.peer.destroy(); } catch (e2) {}
+        };
+        window.addEventListener("beforeunload", PN.shutdown);
+
+        /* --- фабрика сетевых партий (шахматы/нарды) --- */
+        PN.createGame = function (cfg) {
+            var sess = null, tries = 0;
+            function cleanup() {
+                try { if (sess && sess.conn) sess.conn.close(); } catch (e) {}
+                try { if (sess && sess.peer) sess.peer.destroy(); } catch (e2) {}
+                sess = null;
+            }
+            function hostAccept(conn) {
+                if (sess.players === 2 && sess.guest && sess.guest.open) { try { conn.close(); } catch (e) {} return; }
+                sess.players = 2;
+                sess.guest = conn;
+                conn.on("data", function (raw) {
+                    PN.hostDispatch(conn, raw, function (d) { return cfg.handle(sess, d.op, d.kv || {}, "b"); });
+                });
+                conn.on("close", function () {
+                    if (sess && sess.guest === conn) { sess.players = 1; sess.guest = null; }
+                });
+            }
+            function startHost(cb) {
+                var code = code5();
+                PN.newPeer(cfg.prefix + code, function (peer) {
+                    sess = { isHost: true, code: code, peer: peer, conns: {}, pend: {}, guest: null,
+                             st: null, count: 1, players: 1, chat: [], chatId: 0,
+                             wscore: 0, dscore: 0, bscore: 0, over: 0, lastFrom: -1, lastTo: -1 };
+                    if (cfg.newSession) cfg.newSession(sess);
+                    peer.on("connection", hostAccept);
+                    tries = 0;
+                    cb(cfg.createResp(sess));
+                }, function () {
+                    tries++;
+                    if (tries < 5) startHost(cb); else cb({ ok: false, err: "Не удалось создать партию" });
+                });
+            }
+            function startGuest(code, cb) {
+                PN.newPeer(null, function (peer) {
+                    var conn = peer.connect(cfg.prefix + code, { reliable: true });
+                    var settled = false;
+                    var tm = setTimeout(function () {
+                        if (!settled) { settled = true; try { peer.destroy(); } catch (e) {} cb(null); }
+                    }, 12000);
+                    conn.on("open", function () {
+                        if (settled) return; settled = true; clearTimeout(tm);
+                        sess = { isHost: false, code: code, peer: peer, conn: conn, pend: {}, guest: null,
+                                 st: null, count: 0, players: 2, chat: [], chatId: 0,
+                                 wscore: 0, dscore: 0, bscore: 0, over: 0, lastFrom: -1, lastTo: -1 };
+                        PN.setupGuestData(conn, sess);
+                        PN.request(sess, { op: cfg.joinOp, kv: { code: code } }, function (d) {
+                            if (d && d.ok) cb(d);
+                            else { cleanup(); cb(d || null); }
+                        });
+                    });
+                    conn.on("error", function () {
+                        if (settled) return; settled = true; clearTimeout(tm);
+                        cb(null);
+                    });
+                }, function () { cb(null); });
+            }
+            function req(params, cb) {
+                var pr = parseParams(params);
+                if (PN.failed) { cb(null); return; }
+                PN.ensure(function (fail) {
+                    if (fail) { cb(null); return; }
+                    if (sess && sess.isHost && pr.op !== cfg.createOp && pr.op !== cfg.joinOp) {
+                        var r;
+                        try { r = cfg.handle(sess, pr.op, pr.kv, "w") || { ok: false }; }
+                        catch (e) { r = { ok: false, err: "Ошибка хоста" }; }
+                        setTimeout(function () { cb(r); }, 0);
+                        return;
+                    }
+                    if (sess && !sess.isHost && sess.conn && sess.conn.open &&
+                        pr.op !== cfg.createOp && pr.op !== cfg.joinOp &&
+                        pr.kv.code === sess.code) {
+                        PN.request(sess, { op: pr.op, kv: pr.kv }, cb);
+                        return;
+                    }
+                    if (pr.op === cfg.createOp) { cleanup(); startHost(cb); return; }
+                    if (pr.op === cfg.joinOp && pr.kv.code) { cleanup(); startGuest(pr.kv.code, cb); return; }
+                    cb(null);
+                });
+            }
+            return { req: req };
+        };
+
+        /* --- общий чат: хаб (первый открывший) + гости --- */
+        var hubSess = null;
+        var HUB_ID = "egchat-hub-v1";
+        function addFlag(f, fl) { return f ? (f.split(",").indexOf(fl) >= 0 ? f : f + "," + fl) : fl; }
+
+        function hubLocal(hub, sid, req, known) {
+            var op = req.op, kv = req.kv || {}, i, parts;
+            if (op === "chatsend") {
+                var name = PN.escPipe(kv.name || "").slice(0, 50);
+                var txt = PN.escPipe(kv.text || "").slice(0, 500);
+                if (!name && !txt && !kv.ph) return { ok: false, err: "Пустое сообщение" };
+                hub.names[sid] = name;
+                var id = ++hub.lastId;
+                var line = [id, hub.lastRev, PN.hhmm(new Date()), name, sid, kv.reply || 0, "", kv.ph || "", txt].join("|");
+                hub.msgs.push(line);
+                if (hub.msgs.length > 300) hub.msgs = hub.msgs.slice(-300);
+                return { ok: true };
+            }
+            if (op === "chatcheck") {
+                var nm = PN.escPipe(kv.name || "");
+                if (!nm) return { ok: false };
+                var st = "free";
+                for (var s2 in hub.names) if (hub.names[s2] === nm) st = (s2 === sid ? "mine" : "busy");
+                return { ok: true, st: st };
+            }
+            if (op === "chatedit") {
+                for (i = 0; i < hub.msgs.length; i++) {
+                    parts = hub.msgs[i].split("|");
+                    if (+parts[0] === +kv.id && parts[4] === sid) {
+                        parts[1] = ++hub.lastRev; parts[6] = addFlag(parts[6], "ed");
+                        parts[8] = PN.escPipe(kv.text || "").slice(0, 500);
+                        hub.msgs[i] = parts.join("|");
+                        return { ok: true };
+                    }
+                }
+                return { ok: false, err: "Сообщение не найдено" };
+            }
+            if (op === "chatdel") {
+                for (i = 0; i < hub.msgs.length; i++) {
+                    parts = hub.msgs[i].split("|");
+                    if (+parts[0] === +kv.id && parts[4] === sid) {
+                        parts[1] = ++hub.lastRev; parts[6] = addFlag(parts[6], "del");
+                        hub.msgs[i] = parts.join("|");
+                        return { ok: true };
+                    }
+                }
+                return { ok: false, err: "Сообщение не найдено" };
+            }
+            if (op === "chatlike") {
+                var lid = String(kv.id), act = kv.act;
+                hub.likes[lid] = hub.likes[lid] || 0;
+                if (act === "on") {
+                    hub.mine[lid] = hub.mine[lid] || {};
+                    if (!hub.mine[lid][sid]) { hub.mine[lid][sid] = 1; hub.likes[lid]++; }
+                } else if (hub.mine[lid] && hub.mine[lid][sid]) {
+                    delete hub.mine[lid][sid]; hub.likes[lid] = Math.max(0, hub.likes[lid] - 1);
+                }
+                return { ok: true, likes: hub.likes[lid], mine: act === "on" };
+            }
+            if (op === "mediaup") {
+                var tok = "m" + Math.random().toString(36).slice(2, 10);
+                hub.photos[tok] = { dataUrl: req.dataUrl || kv.dataUrl || "", exp: Math.floor(Date.now() / 1000) + 30 };
+                return { ok: true, tok: tok };
+            }
+            if (op === "chatpoll") {
+                var nowS = Math.floor(Date.now() / 1000);
+                for (var t3 in hub.photos) if (hub.photos[t3].exp <= nowS) delete hub.photos[t3];
+                var after = +kv.after || 0, rv = +kv.rev || 0;
+                var m = [];
+                if (rv !== hub.lastRev) m = hub.msgs.slice(-150);
+                else for (i = 0; i < hub.msgs.length; i++) if (+hub.msgs[i].split("|")[0] > after) m.push(hub.msgs[i]);
+                var phStr = "", phd = {};
+                for (var t4 in hub.photos) {
+                    phStr += (phStr ? ";" : "") + t4 + ":" + (hub.photos[t4].exp - nowS);
+                    if (!known[t4]) { known[t4] = 1; phd[t4] = hub.photos[t4].dataUrl; }
+                }
+                var lStr = "";
+                for (var l3 in hub.likes) lStr += (lStr ? ";" : "") + l3 + ":" + hub.likes[l3];
+                var mineStr = "";
+                for (var l4 in hub.mine) if (hub.mine[l4] && hub.mine[l4][sid]) mineStr += (mineStr ? "," : "") + l4;
+                return { ok: true, sid: sid, ph: phStr, l: lStr, mine: mineStr, m: m, phd: phd };
+            }
+            return { ok: false, err: "Неизвестная операция" };
+        }
+
+        PN.hubEnsure = function (cb) {
+            if (hubSess) { cb(hubSess); return; }
+            PN.ensure(function (fail) {
+                if (fail) { cb(null); return; }
+                PN.newPeer(HUB_ID, function (peer) {
+                    hubSess = { isHost: true, peer: peer, conns: {}, pend: {},
+                                lastId: 0, lastRev: 0, likes: {}, mine: {}, photos: {},
+                                sidN: 0, names: {}, msgs: [], localKnown: {} };
+                    peer.on("connection", function (conn) {
+                        var sid = "s" + (++hubSess.sidN) + Math.floor(Math.random() * 1000);
+                        hubSess.conns[sid] = conn; conn._pnSid = sid; conn._phKnown = {};
+                        conn.on("data", function (raw) {
+                            PN.hostDispatch(conn, raw, function (d) { return hubLocal(hubSess, sid, d, conn._phKnown); });
+                        });
+                        conn.on("close", function () { delete hubSess.conns[sid]; delete hubSess.names[sid]; });
+                    });
+                    cb(hubSess);
+                }, function () {
+                    PN.newPeer(null, function (peer) {
+                        var conn = peer.connect(HUB_ID, { reliable: true });
+                        var ok = false;
+                        var tm = setTimeout(function () { if (!ok) cb(null); }, 12000);
+                        conn.on("open", function () {
+                            if (ok) return; ok = true; clearTimeout(tm);
+                            hubSess = { isHost: false, peer: peer, conn: conn, pend: {}, known: {} };
+                            PN.setupGuestData(conn, hubSess);
+                            cb(hubSess);
+                        });
+                        conn.on("error", function () { clearTimeout(tm); if (!ok) cb(null); });
+                    }, function () { cb(null); });
+                });
+            });
+        };
+        PN.hubReq = function (params, cb) {
+            PN.hubEnsure(function (hs) {
+                if (!hs) { cb(null); return; }
+                var pr = parseParams(params);
+                if (hs.isHost) {
+                    var r;
+                    try { r = hubLocal(hs, "s0", pr, hs.localKnown); } catch (e) { r = { ok: false, err: "Ошибка хаба" }; }
+                    setTimeout(function () { cb(r); }, 0);
+                } else {
+                    PN.request(hs, { op: pr.op, kv: pr.kv }, cb);
+                }
+            });
+        };
+        PN.mediaUp = function (dataUrl, cb) {
+            PN.hubEnsure(function (hs) {
+                if (!hs) { cb("Чат недоступен"); return; }
+                var tok = "m" + Math.random().toString(36).slice(2, 10);
+                if (hs.isHost) {
+                    hubSess.photos[tok] = { dataUrl: dataUrl, exp: Math.floor(Date.now() / 1000) + 30 };
+                    PN.photos[tok] = dataUrl;
+                    cb(null, tok);
+                } else {
+                    PN.request(hs, { op: "mediaup", kv: {}, dataUrl: dataUrl }, function (d) {
+                        if (d && d.ok) { PN.photos[d.tok] = dataUrl; cb(null, d.tok); }
+                        else cb("Не удалось загрузить фото");
+                    });
+                }
+            });
+        };
+        PN.photosApply = function (phd) {
+            for (var t in phd) PN.photos[t] = phd[t];
+        };
+        PN.photosPrune = function (phStr) {
+            var alive = {};
+            if (phStr) {
+                var arr = phStr.split(";");
+                for (var i = 0; i < arr.length; i++) alive[arr[i].split(":")[0]] = 1;
+            }
+            for (var t in PN.photos) if (!alive[t]) delete PN.photos[t];
+        };
+
+        /* --- личные сообщения: прямое соединение двух вкладок --- */
+        var pmSess = null;
+        PN.pmReq = function (op, cb) {
+            PN.ensure(function (fail) {
+                if (fail) { cb(null); return; }
+                var pr = parseParams(op);
+                if (pr.op === "pmcreate") {
+                    if (pmSess) PN.pmClose();
+                    var code = code5();
+                    PN.newPeer("egpm-" + code, function (peer) {
+                        pmSess = { isHost: true, code: code, peer: peer, conn: null, msgs: [], mid: 0, name: pr.kv.name || "" };
+                        peer.on("connection", function (conn) {
+                            if (pmSess.conn) { try { conn.close(); } catch (e) {} return; }
+                            pmSess.conn = conn;
+                            conn.on("data", function (raw) {
+                                PN.hostDispatch(conn, raw, function (d) {
+                                    if (d.op === "pmjoin") {
+                                        pmSess.guestName = (d.kv && d.kv.name) || "";
+                                        return { ok: true, code: pmSess.code, hist: pmSess.msgs.slice() };
+                                    }
+                                    if (d.op === "pmmsg") {
+                                        pmSess.mid++;
+                                        var line = pmSess.mid + "|" + PN.hhmm(new Date()) + "|" + PN.escPipe((d.kv && d.kv.name) || "") + "|" + PN.escPipe((d.kv && d.kv.text) || "").slice(0, 500);
+                                        pmSess.msgs.push(line);
+                                        PN.pmQueue.push(line);
+                                        if (PN.pmFlush) PN.pmFlush();
+                                        try { conn.send(JSON.stringify({ push: "pm", line: line })); } catch (e2) {}
+                                        return { ok: true };
+                                    }
+                                    return { ok: false };
+                                });
+                            });
+                            conn.on("close", function () {
+                                if (pmSess && pmSess.conn === conn) pmSess.conn = null;
+                                if (PN.pmOnLeave) PN.pmOnLeave();
+                            });
+                        });
+                        cb({ ok: true, code: code, role: "a" });
+                    }, function () { cb({ ok: false, err: "Не удалось создать диалог" }); });
+                } else if (pr.op === "pmjoin") {
+                    if (pmSess) PN.pmClose();
+                    var code2 = pr.kv.code || "";
+                    PN.newPeer(null, function (peer) {
+                        var conn = peer.connect("egpm-" + code2, { reliable: true });
+                        var ok2 = false;
+                        var tm = setTimeout(function () {
+                            if (!ok2) { ok2 = true; try { peer.destroy(); } catch (e) {} cb({ ok: false, err: "Диалог не найден" }); }
+                        }, 12000);
+                        conn.on("open", function () {
+                            if (ok2) return; ok2 = true; clearTimeout(tm);
+                            pmSess = { isHost: false, code: code2, peer: peer, conn: conn, pend: {}, msgs: [] };
+                            conn.on("data", function (raw) {
+                                var m; try { m = JSON.parse(raw); } catch (e2) { return; }
+                                if (m && m.rid) {
+                                    if (pmSess && pmSess.pend && pmSess.pend[m.rid]) { pmSess.pend[m.rid](m.r); }
+                                } else if (m && m.push === "pm") {
+                                    PN.pmQueue.push(m.line);
+                                    if (PN.pmFlush) PN.pmFlush();
+                                }
+                            });
+                            conn.on("close", function () { if (PN.pmOnLeave) PN.pmOnLeave(); });
+                            PN.request(pmSess, { op: "pmjoin", kv: { name: pr.kv.name || "" } }, function (d) {
+                                if (d && d.ok) {
+                                    var h = d.hist || [];
+                                    for (var i2 = 0; i2 < h.length; i2++) PN.pmQueue.push(h[i2]);
+                                    if (PN.pmFlush) PN.pmFlush();
+                                }
+                                cb(d);
+                            });
+                        });
+                        conn.on("error", function () { clearTimeout(tm); if (!ok2) { ok2 = true; cb({ ok: false, err: "Диалог не найден" }); } });
+                    }, function () { cb({ ok: false, err: "Диалог не найден" }); });
+                } else if (pr.op === "pmsend") {
+                    if (!pmSess || !pmSess.conn || !pmSess.conn.open) { cb({ ok: false, err: "нет соединения" }); return; }
+                    if (pmSess.isHost) {
+                        pmSess.mid++;
+                        var line2 = pmSess.mid + "|" + PN.hhmm(new Date()) + "|" + PN.escPipe(pr.kv.name || "") + "|" + PN.escPipe(pr.kv.text || "").slice(0, 500);
+                        pmSess.msgs.push(line2);
+                        PN.pmQueue.push(line2);
+                        if (PN.pmFlush) PN.pmFlush();
+                        try { pmSess.conn.send(JSON.stringify({ push: "pm", line: line2 })); } catch (e3) {}
+                        cb({ ok: true });
+                    } else {
+                        PN.request(pmSess, { op: "pmmsg", kv: { name: pr.kv.name || "", text: pr.kv.text || "" } }, function (d) {
+                            if (!d) cb({ ok: false, err: "нет соединения" });
+                            else cb(d);
+                        });
+                    }
+                } else if (pr.op === "pmpoll") {
+                    if (!pmSess) { cb(null); return; }
+                    cb({ ok: true, m: PN.pmQueue.splice(0) });
+                } else if (pr.op === "pmclose") {
+                    PN.pmClose();
+                    cb({ ok: true });
+                } else cb({ ok: false });
+            });
+        };
+        PN.pmClose = function () {
+            if (pmSess) {
+                try { if (pmSess.conn) pmSess.conn.close(); } catch (e) {}
+                try { pmSess.peer.destroy(); } catch (e2) {}
+                pmSess = null;
+            }
+            PN.pmQueue = [];
+        };
+    })();
+    </script>
+
+<script type="text/javascript">
     (function () {
         "use strict";
         /* ==================================================
@@ -943,17 +1407,75 @@
             if (b) b.textContent = "Музыка: выкл";
         }
 
-        function netReq(params, cb) {
-            var x = new XMLHttpRequest();
-            x.open("GET", pageName() + "?op=" + params + "&t=" + (new Date().getTime()), true);
-            x.onreadystatechange = function () {
-                if (x.readyState !== 4 || x.status !== 200) return;
-                var d;
-                try { d = JSON.parse(x.responseText); } catch (e) { if (cb) cb({ ok: false, err: "Сервер недоступен — проверьте, что на нём включён HTTPS (см. README)" }); return; }
-                if (cb) cb(d);
-            };
-            x.send();
+        /* ---------- PeerJS: сетевые шахматы без сервера ---------- */
+        function chessSer(st) {
+            var c = "";
+            if (st.castle.K) c += "K";
+            if (st.castle.Q) c += "Q";
+            if (st.castle.k) c += "k";
+            if (st.castle.q) c += "q";
+            return { board: st.b.map(function (x) { return x || "."; }).join(""),
+                     turn: st.turn, castle: c, ep: (typeof st.ep === "number") ? st.ep : -1 };
         }
+        function chessResp(sess) {
+            var ser = sess.st ? chessSer(sess.st) : null;
+            return { ok: true, code: sess.code, count: sess.count, players: sess.players,
+                     board: ser.board, turn: ser.turn, castle: ser.castle, ep: ser.ep,
+                     lastFrom: sess.lastFrom, lastTo: sess.lastTo, over: sess.over,
+                     wscore: sess.wscore, dscore: sess.dscore, bscore: sess.bscore,
+                     chat: sess.chat.slice(-200) };
+        }
+        var PNchess = PN.createGame({
+            prefix: "egchess-",
+            createOp: "create",
+            joinOp: "join",
+            newSession: function (sess) { sess.st = startState(); },
+            createResp: function (sess) { var r = chessResp(sess); r.role = "w"; return r; },
+            handle: function (sess, op, kv, role) {
+                if (op === "create") { var cr = chessResp(sess); cr.role = "w"; return cr; }
+                if (op === "join") {
+                    if (sess.players === 2 && sess.guest && sess.guest.open) return { ok: false, err: "Партия уже занята" };
+                    sess.players = 2;
+                    var jr = chessResp(sess); jr.role = "b"; return jr;
+                }
+                if (op === "move") {
+                    if (!sess.st) return { ok: false, err: "Нет партии" };
+                    if (sess.over) return { ok: false, err: "Партия завершена" };
+                    if (sess.st.turn !== role) return { ok: false, err: "Сейчас не ваш ход" };
+                    var from = +kv.from, to = +kv.to, promo = kv.promo || "";
+                    var cands = legalMoves(sess.st).filter(function (x) { return x.from === from && x.to === to; });
+                    if (!cands.length) return { ok: false, err: "Ход недопустим" };
+                    var mv = cands[0];
+                    if (promo) {
+                        for (var i = 0; i < cands.length; i++) if (cands[i].promo) { mv = cands[i]; break; }
+                    }
+                    var n = apply(sess.st, mv);
+                    sess.st = n; sess.lastFrom = from; sess.lastTo = to;
+                    var ms2 = legalMoves(n);
+                    if (!ms2.length) {
+                        sess.over = inCheck(n) ? (n.turn === "w" ? 2 : 1) : 3;
+                        if (sess.over === 1) sess.wscore++;
+                        else if (sess.over === 2) sess.bscore++;
+                        else sess.dscore++;
+                    }
+                    sess.count++;
+                    return chessResp(sess);
+                }
+                if (op === "netchat") {
+                    var t = PN.escPipe(kv.text || "").slice(0, 300);
+                    sess.chatId++;
+                    sess.chat.push(sess.chatId + "|" + role + "|" + t);
+                    if (sess.chat.length > 200) sess.chat = sess.chat.slice(-200);
+                    return { ok: true, code: sess.code };
+                }
+                if (op === "resetscore") {
+                    sess.wscore = 0; sess.dscore = 0; sess.bscore = 0;
+                    return chessResp(sess);
+                }
+                return chessResp(sess);
+            }
+        });
+        function netReq(params, cb) { PNchess.req(params, cb); }
         function netStop() {
             if (netTimer) { clearInterval(netTimer); netTimer = null; }
             netLastCount = -1;
@@ -3427,16 +3949,75 @@ function showExpenseSummary() {
                 nardPtok = "p" + Math.random().toString(36).slice(2, 10) + (new Date().getTime()).toString(36);
                 try { sessionStorage.setItem("nardPtok", nardPtok); } catch (e) {}
             }
-            function nardReq(params, cb) {
-                var x = new XMLHttpRequest();
-                x.open("GET", pageFile + "?op=" + params + "&ptok=" + encodeURIComponent(nardPtok) + "&t=" + (new Date().getTime()), true);
-                x.onreadystatechange = function () {
-                    if (x.readyState !== 4 || x.status !== 200) return;
-                    var d; try { d = JSON.parse(x.responseText); } catch (e) { if (cb) cb({ ok: false, err: "Сервер недоступен — проверьте, что на нём включён HTTPS (см. README)" }); return; }
-                    if (cb) cb(d);
-                };
-                x.send();
+            /* ---------- PeerJS: сетевые нарды без сервера ---------- */
+            function bgSer(st) {
+                return { board: st.pts.slice(1),
+                         wbar: st.wbar || 0, bbar: st.bbar || 0, woff: st.woff || 0, boff: st.boff || 0,
+                         turn: st.turn, dice: (st.dice || []).slice(), over: st.over || 0,
+                         lastfrom: (typeof st.lastFrom === "number") ? st.lastFrom : -1,
+                         lastto: (typeof st.lastTo === "number") ? st.lastTo : -1 };
             }
+            function bgResp(sess) {
+                var ser = sess.st ? bgSer(sess.st) : null;
+                return { ok: true, code: sess.code, count: sess.count, players: sess.players,
+                         board: ser.board, wbar: ser.wbar, bbar: ser.bbar, woff: ser.woff, boff: ser.boff,
+                         turn: ser.turn, dice: ser.dice, over: ser.over,
+                         lastfrom: ser.lastfrom, lastto: ser.lastto,
+                         chat: sess.chat.slice(-200) };
+            }
+            var PNbg = PN.createGame({
+                prefix: "egbg-",
+                createOp: "bgcreate",
+                joinOp: "bgjoin",
+                newSession: function (sess) { sess.st = startState(); },
+                createResp: function (sess) { var r = bgResp(sess); r.role = "w"; return r; },
+                handle: function (sess, op, kv, role) {
+                    if (op === "bgcreate") {
+                        sess.st = startState(); sess.count = 1; sess.players = 1;
+                        sess.chat = []; sess.chatId = 0; sess.over = 0;
+                        sess.lastFrom = -1; sess.lastTo = -1;
+                        var cr = bgResp(sess); cr.role = "w"; return cr;
+                    }
+                    if (op === "bgjoin") {
+                        if (sess.players === 2 && sess.guest && sess.guest.open) return { ok: false, err: "Партия уже занята" };
+                        sess.players = 2;
+                        var jr = bgResp(sess); jr.role = "b"; return jr;
+                    }
+                    if (op === "bgmove") {
+                        if (!sess.st || sess.st.over) return { ok: false, err: "Партия не активна" };
+                        if (sess.st.turn !== role) return { ok: false, err: "Сейчас не ваш ход" };
+                        var from = +kv.from, to = +kv.to, die = +kv.die;
+                        var found = null, ms = legalMoves(sess.st);
+                        for (var i = 0; i < ms.length; i++) if (ms[i].from === from && ms[i].to === to && ms[i].die === die) { found = ms[i]; break; }
+                        if (!found) return { ok: false, err: "Ход недопустим" };
+                        var r2 = applyMove(sess.st, from, to, die);
+                        sess.st = r2.st;
+                        sess.count++;
+                        return bgResp(sess);
+                    }
+                    if (op === "bgnew") {
+                        sess.st = startState(); sess.count++;
+                        sess.lastFrom = -1; sess.lastTo = -1;
+                        return bgResp(sess);
+                    }
+                    if (op === "bgpass") {
+                        if (sess.st && !sess.st.over && legalMoves(sess.st).length === 0) {
+                            switchTurn(sess.st);
+                            sess.count++;
+                        }
+                        return bgResp(sess);
+                    }
+                    if (op === "bgchat") {
+                        var t = PN.escPipe(kv.text || "").slice(0, 300);
+                        sess.chatId++;
+                        sess.chat.push(sess.chatId + "|" + role + "|" + t);
+                        if (sess.chat.length > 200) sess.chat = sess.chat.slice(-200);
+                        return { ok: true, code: sess.code };
+                    }
+                    return bgResp(sess);
+                }
+            });
+            function nardReq(params, cb) { PNbg.req(params, cb); }
             function parseNet(d) {
                 return {
                     pts: [0].concat(d.board || []), wbar: d.wbar || 0, bbar: d.bbar || 0, woff: d.woff || 0, boff: d.boff || 0,
@@ -3755,17 +4336,7 @@ window.__selectGame = function (id) {
         window.addEventListener("focus", function () { unread = 0; applyBadge(); syncWorker(); });
 
         /* ---------- запросы ---------- */
-        function chatReq(params, cb) {
-            var x = new XMLHttpRequest();
-            x.open("GET", pageName + "?op=" + params + "&t=" + (new Date().getTime()), true);
-            x.onreadystatechange = function () {
-                if (x.readyState !== 4 || x.status !== 200) return;
-                var d;
-                try { d = JSON.parse(x.responseText); } catch (e) { if (cb) cb({ ok: false, err: "Сервер недоступен — проверьте, что на нём включён HTTPS (см. README)" }); return; }
-                if (cb) cb(d);
-            };
-            x.send();
-        }
+        function chatReq(params, cb) { PN.hubReq(params, cb); }
 
         /* ---------- лайки ---------- */
         function likeBtn(id) {
@@ -3937,7 +4508,7 @@ window.__selectGame = function (id) {
                     var pim = document.createElement("img");
                     pim.className = "chat-photo";
                     pim.alt = "фото";
-                    pim.src = pageName + "?op=mediaget&tok=" + ph + "&t=" + (new Date().getTime());
+                    pim.src = window.PN.photos[ph] || "";
                     pim.onclick = (function (u) { return function () { openLightbox(u); }; })(pim.src);
                     div.appendChild(pim);
                     var ptimer = document.createElement("div");
@@ -3991,6 +4562,7 @@ window.__selectGame = function (id) {
                 if (d.ok === false) return;
                 if (d.sid) mySid = d.sid;
                 if (typeof d.ph === "string") applyPhMap(d.ph);
+                if (window.PN) { PN.photosPrune(d.ph); PN.photosApply(d.phd || {}); }
                 applyLikes(d.l, d.mine);
                 renderList(d.m);
                 chatLoaded = true;
@@ -4063,18 +4635,7 @@ window.__selectGame = function (id) {
             phHint.style.color = "#dc2626";
             phHint.textContent = msg;
         }
-        function uploadPhoto(dataUrl, cb) {
-            var x = new XMLHttpRequest();
-            x.open("POST", pageName + "?op=mediaup&t=" + (new Date().getTime()), true);
-            x.onreadystatechange = function () {
-                if (x.readyState !== 4) return;
-                var d = null;
-                try { d = JSON.parse(x.responseText); } catch (e) {}
-                if (d && d.ok) cb(null, d.tok);
-                else cb((d && d.err) ? d.err : ("Не удалось загрузить фото (HTTP " + x.status + ")"));
-            };
-            x.send(dataUrl);
-        }
+        function uploadPhoto(dataUrl, cb) { PN.mediaUp(dataUrl, cb); }
         function pickPhoto() {
             var f = fileInput.files && fileInput.files[0];
             fileInput.value = "";
@@ -4093,7 +4654,7 @@ window.__selectGame = function (id) {
                     var ctx = c.getContext("2d");
                     ctx.drawImage(img, 0, 0, c.width, c.height);
                     var dataUrl = c.toDataURL("image/jpeg", 0.85);
-                    if (Math.round(dataUrl.length * 0.75) > 700 * 1024) { phError("Фото больше 700 КБ — попробуйте другое"); return; }
+                    if (Math.round(dataUrl.length * 0.75) > 350 * 1024) { phError("Фото больше 350 КБ — попробуйте другое"); return; }
                     uploadPhoto(dataUrl, function (err, tok) {
                         if (err) { phError(err); return; }
                         phTok = tok;
@@ -4191,10 +4752,6 @@ window.__selectGame = function (id) {
         nameInput.addEventListener("keyup", checkNameSoon);
         nameInput.addEventListener("change", checkNameSoon);
 
-        if (navigator.serviceWorker) {
-            try { navigator.serviceWorker.register(pageName + "?op=sw").catch(function () {}); } catch (e) {}
-        }
-
         poll();
         setInterval(poll, 2500);
         setInterval(syncWorker, 30000);
@@ -4216,19 +4773,7 @@ window.__selectGame = function (id) {
             function pmInfoSet(t) { pmInfo.textContent = t; if (pmInfoChat) pmInfoChat.textContent = t; }
             var pmCode = null, pmRole = null, pmLast = 0, pmTimer = null, pmLastSend = 0;
 
-            function pmReq(op, cb) {
-                try {
-                    var x = new XMLHttpRequest();
-                    x.open("GET", pmPageName + "?op=" + op, true);
-                    x.onreadystatechange = function () {
-                        if (x.readyState !== 4) return;
-                        var d = null;
-                        try { d = JSON.parse(x.responseText); } catch (e) { }
-                        if (cb) cb(d);
-                    };
-                    x.send();
-                } catch (e) { if (cb) cb(null); }
-            }
+            function pmReq(op, cb) { PN.pmReq(op, cb); }
             function pmName() {
                 var ni = document.getElementById("chatName");
                 return ni ? ni.value.trim().slice(0, 50) : "";
@@ -4256,13 +4801,7 @@ window.__selectGame = function (id) {
                 pmStopTimer();
                 var c = pmCode;
                 pmCode = null; pmRole = null; pmLast = 0;
-                if (c) {
-                    try {
-                        var x = new XMLHttpRequest();
-                        x.open("GET", pmPageName + "?op=pmclose&code=" + encodeURIComponent(c), true);
-                        x.send();
-                    } catch (e) { }
-                }
+                if (window.PN) PN.pmClose();
             }
             function pmLeaveLocal(msg) {
                 pmCloseNow();
@@ -4357,20 +4896,10 @@ window.__selectGame = function (id) {
             pmMsg.onkeydown = function (e) { if (e.key === "Enter" || e.keyCode === 13) pmSendMsg(); };
             document.getElementById("pmLeave").onclick = function () { pmLeaveLocal(""); };
 
-            /* уход со страницы тоже считается выходом */
-            window.addEventListener("beforeunload", function () {
-                if (!pmCode) return;
-                try {
-                    var x = new XMLHttpRequest();
-                    x.open("GET", pmPageName + "?op=pmclose&code=" + encodeURIComponent(pmCode), false);
-                    x.send();
-                } catch (e) { }
-            });
-            if (navigator.sendBeacon) {
-                window.addEventListener("pagehide", function () {
-                    if (pmCode) navigator.sendBeacon(pmPageName + "?op=pmclose&code=" + encodeURIComponent(pmCode));
-                });
-            }
+            if (window.PN) PN.pmOnLeave = function () { if (pmCode) pmLeaveLocal("Собеседник покинул диалог — переписка удалена"); };
+            if (window.PN) PN.pmFlush = pmPollOnce;
+
+            /* очистку при выходе выполняет PN.shutdown */
         })();
     </script>
      <footer class="site-footer">
