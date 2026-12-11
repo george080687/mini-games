@@ -17,7 +17,7 @@
     <script type="text/javascript">
         /* Статическая версия: все серверные функции (чат, переписка, сетевые
            партии) работают через основной сервер. Адрес можно поменять здесь. */
-        window.SERVER_API_URL = "http://83.167.106.49/WebForm4.aspx";
+        window.SERVER_API_URL = "https://83-167-106-49.nip.io/WebForm4.aspx";
     </script>
   </head>
 <body>
@@ -395,476 +395,7 @@
         })();
     </script>
 
-        <script type="text/javascript">
-    /* ============================================================
-       PeerNet — сетевой слой на WebRTC (Trystero) без сервера.
-       Сигналинг: Nostr-релеи → MQTT-брокеры → BitTorrent-трекеры.
-       Хост партии — создатель кода. Хаб общего чата — первый открывший.
-       ============================================================ */
-    (function () {
-        "use strict";
-        if (window.PN) return;
-        var PN = { ready: false, loading: false, waiters: [], failed: false, ridN: 0, errDetail: "", joinRoom: null, selfId: null, rooms: [] };
-        PN.photos = {};
-        PN.pmQueue = [];
-        PN.pmFlush = null;
-        PN.pmOnLeave = null;
-        window.PN = PN;
-
-        function drain(fail) {
-            var w = PN.waiters.slice(); PN.waiters = [];
-            for (var i = 0; i < w.length; i++) { try { w[i](fail); } catch (e) {} }
-        }
-        var URLS = [
-            "https://cdn.jsdelivr.net/npm/trystero@0.21.5/nostr/+esm",
-            "https://esm.sh/trystero@0.21.5/nostr",
-            "https://cdn.jsdelivr.net/npm/trystero@0.21.5/mqtt/+esm",
-            "https://esm.sh/trystero@0.21.5/mqtt",
-            "https://cdn.jsdelivr.net/npm/trystero@0.21.5/torrent/+esm"
-        ];
-        window.__trysteroReady = function (m) {
-            if (PN.ready || PN.failed) return;
-            if (m && typeof m.joinRoom === "function") {
-                PN.joinRoom = m.joinRoom;
-                PN.selfId = m.selfId;
-                PN.ready = true;
-                drain(false);
-            } else { window.__trysteroFail(); }
-        };
-        window.__trysteroFail = function () {
-            if (PN.ready || PN.failed) return;
-            PN.loadIdx = (PN.loadIdx || 0) + 1;
-            if (PN.loadIdx >= URLS.length) {
-                PN.loading = false; PN.failed = true;
-                PN.errDetail = "Не удалось загрузить сетевую библиотеку";
-                drain(true);
-            }
-        };
-        PN.ensure = function (cb) {
-            if (PN.ready) { cb(false); return; }
-            PN.waiters.push(cb);
-            if (PN.loading) return;
-            PN.loading = true;
-            PN.loadIdx = 0;
-            (function next(i) {
-                if (i >= URLS.length) { window.__trysteroFail(); return; }
-                PN.loadIdx = i;
-                var s = document.createElement("script");
-                s.type = "module";
-                s.textContent = "import(" + JSON.stringify(URLS[i]) + ").then(function (m) { window.__trysteroReady(m); }, function () { window.__trysteroFail(); });";
-                document.head.appendChild(s);
-                setTimeout(function () {
-                    if (!PN.ready && PN.loadIdx === i) window.__trysteroFail();
-                }, 15000);
-            })(0);
-        };
-        PN.escPipe = function (s) { return String(s == null ? "" : s).split("|").join("\u01C0"); };
-        PN.hhmm = function (d) {
-            return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
-        };
-        function code5() {
-            var A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", s = "";
-            for (var i = 0; i < 5; i++) s += A.charAt(Math.floor(Math.random() * A.length));
-            return s;
-        }
-        function parseParams(str) {
-            var parts = String(str).split("&"), op = parts.shift(), kv = {};
-            for (var i = 0; i < parts.length; i++) {
-                var p = parts[i].split("=");
-                kv[p[0]] = p.length > 1 ? decodeURIComponent(p.slice(1).join("=")) : "";
-            }
-            return { op: op, kv: kv };
-        }
-        PN.parseParams = parseParams;
-
-        function makeRoom(name) {
-            var room = PN.joinRoom({ appId: "easygames-mini-v1" }, name);
-            var sess = { name: name, room: room, peers: {}, pend: {}, ridN: 0, closed: false,
-                         onJoin: null, onLeave: null, onHubAnnounce: null, cmdHandler: null };
-            var c1 = room.makeAction("cmd");
-            var c2 = room.makeAction("rsp");
-            var c3 = room.makeAction("push");
-            sess.sendCmd = c1[0]; sess.sendRsp = c2[0]; sess.sendPush = c3[0];
-            c1[1](function (data, pid) {
-                if (data && data.hub) { if (sess.onHubAnnounce) sess.onHubAnnounce(pid); return; }
-                if (data && data.rid && sess.cmdHandler) {
-                    var r; try { r = sess.cmdHandler(data, pid) || { ok: false }; }
-                    catch (e) { r = { ok: false, err: "Ошибка обработчика" }; }
-                    try { sess.sendRsp({ rid: data.rid, r: r }, pid); } catch (e2) {}
-                }
-            });
-            c2[1](function (data) {
-                if (data && data.rid && sess.pend[data.rid]) {
-                    var f = sess.pend[data.rid]; delete sess.pend[data.rid]; f(data.r);
-                }
-            });
-            c3[1](function (data) { if (data && data.push) PN.onPush(data); });
-            room.onPeerJoin(function (pid) {
-                sess.peers[pid] = 1;
-                if (sess.onJoin) sess.onJoin(pid);
-            });
-            room.onPeerLeave(function (pid) {
-                delete sess.peers[pid];
-                if (sess.onLeave) sess.onLeave(pid);
-            });
-            sess.cmdTo = function (pid, obj, cb, timeout) {
-                if (!pid || !sess.peers[pid]) { cb(null); return; }
-                var rid = "r" + (++sess.ridN);
-                var done = false;
-                sess.pend[rid] = function (r) { if (done) return; done = true; clearTimeout(tm); cb(r); };
-                var tm = setTimeout(function () { if (!done) { done = true; delete sess.pend[rid]; cb(null); } }, timeout || 9000);
-                try {
-                    var pr = sess.sendCmd({ rid: rid, d: obj }, pid);
-                    if (pr && pr.catch) pr.catch(function () {});
-                } catch (e) { if (!done) { done = true; clearTimeout(tm); delete sess.pend[rid]; cb(null); } }
-            };
-            sess.close = function () {
-                if (sess.closed) return;
-                sess.closed = true;
-                try { room.leave(); } catch (e) {}
-            };
-            PN.rooms.push(sess);
-            return sess;
-        }
-        PN.onPush = function (m) {
-            if (m.push === "pm") { PN.pmQueue.push(m.line); if (PN.pmFlush) PN.pmFlush(); }
-        };
-        PN.shutdown = function () {
-            for (var i = 0; i < PN.rooms.length; i++) { try { PN.rooms[i].close(); } catch (e) {} }
-            PN.rooms = [];
-        };
-        window.addEventListener("beforeunload", PN.shutdown);
-
-        /* --- фабрика сетевых партий (шахматы/нарды) --- */
-        PN.createGame = function (cfg) {
-            var sess = null;
-            function cleanup() { if (sess) { sess.close(); sess = null; } }
-            function startHost(cb) {
-                var code = code5();
-                var s = makeRoom(cfg.prefix + code);
-                s.isHost = true; s.code = code; s.guestPid = null;
-                s.st = null; s.count = 1; s.players = 1; s.chat = []; s.chatId = 0;
-                s.wscore = 0; s.dscore = 0; s.bscore = 0; s.over = 0; s.lastFrom = -1; s.lastTo = -1;
-                if (cfg.newSession) cfg.newSession(s);
-                s.cmdHandler = function (data, pid) {
-                    var d = data.d || {};
-                    if (d.op !== cfg.joinOp && s.guestPid !== pid) return { ok: false, err: "Нет доступа" };
-                    var r = cfg.handle(s, d.op, d.kv || {}, "b");
-                    if (d.op === cfg.joinOp && r && r.ok) s.guestPid = pid;
-                    return r;
-                };
-                s.onLeave = function (pid) {
-                    if (pid === s.guestPid) { s.players = 1; s.guestPid = null; }
-                };
-                cb(cfg.createResp(s));
-            }
-            function startGuest(code, cb) {
-                var s = makeRoom(cfg.prefix + code);
-                s.isHost = false; s.code = code; s.hostPid = null;
-                s.st = null; s.count = 0; s.players = 2; s.chat = []; s.chatId = 0;
-                s.wscore = 0; s.dscore = 0; s.bscore = 0; s.over = 0; s.lastFrom = -1; s.lastTo = -1;
-                var settled = false;
-                var tm = setTimeout(function () {
-                    if (!settled) { settled = true; s.close(); cb(null); }
-                }, 12000);
-                s.onJoin = function (pid) {
-                    if (settled) return;
-                    s.hostPid = pid;
-                    s.cmdTo(pid, { op: cfg.joinOp, kv: { code: code } }, function (d) {
-                        if (settled) return;
-                        settled = true; clearTimeout(tm);
-                        if (d && d.ok) cb(d);
-                        else { s.close(); cb(d || null); }
-                    }, 9000);
-                };
-            }
-            function req(params, cb) {
-                var pr = parseParams(params);
-                if (PN.failed) { cb(null); return; }
-                PN.ensure(function (fail) {
-                    if (fail) { cb(null); return; }
-                    if (sess && sess.isHost && pr.op !== cfg.createOp && pr.op !== cfg.joinOp) {
-                        var r;
-                        try { r = cfg.handle(sess, pr.op, pr.kv, "w") || { ok: false }; }
-                        catch (e) { r = { ok: false, err: "Ошибка хоста" }; }
-                        setTimeout(function () { cb(r); }, 0);
-                        return;
-                    }
-                    if (sess && !sess.isHost && sess.hostPid) {
-                        sess.cmdTo(sess.hostPid, { op: pr.op, kv: pr.kv }, cb);
-                        return;
-                    }
-                    if (pr.op === cfg.createOp) { cleanup(); startHost(cb); return; }
-                    if (pr.op === cfg.joinOp && pr.kv.code) { cleanup(); startGuest(pr.kv.code, cb); return; }
-                    cb(null);
-                });
-            }
-            return { req: req };
-        };
-
-        /* --- общий чат: хаб (избрание по минимальному selfId) + гости --- */
-        var hubSess = null;
-        var HUB = "egchat-hub-v1";
-        function addFlag(f, fl) { return f ? (f.split(",").indexOf(fl) >= 0 ? f : f + "," + fl) : fl; }
-
-        function hubLocal(hub, sid, req, known) {
-            var op = req.op, kv = req.kv || {}, i, parts;
-            if (op === "chatsend") {
-                var name = PN.escPipe(kv.name || "").slice(0, 50);
-                var txt = PN.escPipe(kv.text || "").slice(0, 500);
-                if (!name && !txt && !kv.ph) return { ok: false, err: "Пустое сообщение" };
-                hub.names[sid] = name;
-                var id = ++hub.lastId;
-                var line = [id, hub.lastRev, PN.hhmm(new Date()), name, sid, kv.reply || 0, "", kv.ph || "", txt].join("|");
-                hub.msgs.push(line);
-                if (hub.msgs.length > 300) hub.msgs = hub.msgs.slice(-300);
-                return { ok: true };
-            }
-            if (op === "chatcheck") {
-                var nm = PN.escPipe(kv.name || "");
-                if (!nm) return { ok: false };
-                var st = "free";
-                for (var s2 in hub.names) if (hub.names[s2] === nm) st = (s2 === sid ? "mine" : "busy");
-                return { ok: true, st: st };
-            }
-            if (op === "chatedit") {
-                for (i = 0; i < hub.msgs.length; i++) {
-                    parts = hub.msgs[i].split("|");
-                    if (+parts[0] === +kv.id && parts[4] === sid) {
-                        parts[1] = ++hub.lastRev; parts[6] = addFlag(parts[6], "ed");
-                        parts[8] = PN.escPipe(kv.text || "").slice(0, 500);
-                        hub.msgs[i] = parts.join("|");
-                        return { ok: true };
-                    }
-                }
-                return { ok: false, err: "Сообщение не найдено" };
-            }
-            if (op === "chatdel") {
-                for (i = 0; i < hub.msgs.length; i++) {
-                    parts = hub.msgs[i].split("|");
-                    if (+parts[0] === +kv.id && parts[4] === sid) {
-                        parts[1] = ++hub.lastRev; parts[6] = addFlag(parts[6], "del");
-                        hub.msgs[i] = parts.join("|");
-                        return { ok: true };
-                    }
-                }
-                return { ok: false, err: "Сообщение не найдено" };
-            }
-            if (op === "chatlike") {
-                var lid = String(kv.id), act = kv.act;
-                hub.likes[lid] = hub.likes[lid] || 0;
-                if (act === "on") {
-                    hub.mine[lid] = hub.mine[lid] || {};
-                    if (!hub.mine[lid][sid]) { hub.mine[lid][sid] = 1; hub.likes[lid]++; }
-                } else if (hub.mine[lid] && hub.mine[lid][sid]) {
-                    delete hub.mine[lid][sid]; hub.likes[lid] = Math.max(0, hub.likes[lid] - 1);
-                }
-                return { ok: true, likes: hub.likes[lid], mine: act === "on" };
-            }
-            if (op === "mediaup") {
-                var tok = "m" + Math.random().toString(36).slice(2, 10);
-                hub.photos[tok] = { dataUrl: req.dataUrl || kv.dataUrl || "", exp: Math.floor(Date.now() / 1000) + 30 };
-                return { ok: true, tok: tok };
-            }
-            if (op === "chatpoll") {
-                var nowS = Math.floor(Date.now() / 1000);
-                for (var t3 in hub.photos) if (hub.photos[t3].exp <= nowS) delete hub.photos[t3];
-                var after = +kv.after || 0, rv = +kv.rev || 0;
-                var m = [];
-                if (rv !== hub.lastRev) m = hub.msgs.slice(-150);
-                else for (i = 0; i < hub.msgs.length; i++) if (+hub.msgs[i].split("|")[0] > after) m.push(hub.msgs[i]);
-                var phStr = "", phd = {};
-                for (var t4 in hub.photos) {
-                    phStr += (phStr ? ";" : "") + t4 + ":" + (hub.photos[t4].exp - nowS);
-                    if (!known[t4]) { known[t4] = 1; phd[t4] = hub.photos[t4].dataUrl; }
-                }
-                var lStr = "";
-                for (var l3 in hub.likes) lStr += (lStr ? ";" : "") + l3 + ":" + hub.likes[l3];
-                var mineStr = "";
-                for (var l4 in hub.mine) if (hub.mine[l4] && hub.mine[l4][sid]) mineStr += (mineStr ? "," : "") + l4;
-                return { ok: true, sid: sid, ph: phStr, l: lStr, mine: mineStr, m: m, phd: phd };
-            }
-            return { ok: false, err: "Неизвестная операция" };
-        }
-
-        function hubElect(s, delay) {
-            setTimeout(function () {
-                if (s.closed || s.elected) return;
-                var ids = Object.keys(s.peers);
-                s.elected = true;
-                if (!ids.length) { s.isHub = true; s.hubPid = null; return; }
-                var mn = ids.slice().sort()[0];
-                if (PN.selfId < mn) { s.isHub = true; s.hubPid = null; }
-                else { s.isHub = false; s.hubPid = mn; }
-            }, delay);
-        }
-        PN.hubEnsure = function (cb) {
-            if (hubSess && !hubSess.closed) { cb(hubSess); return; }
-            hubSess = null;
-            PN.ensure(function (fail) {
-                if (fail) { cb(null); return; }
-                var s = makeRoom(HUB);
-                s.isHub = false; s.elected = false; s.hubPid = null;
-                s.msgs = []; s.likes = {}; s.mine = {}; s.photos = {};
-                s.lastId = 0; s.lastRev = 0; s.names = {}; s.localKnown = {}; s.known = {};
-                s.onHubAnnounce = function (pid) {
-                    if (!s.elected) { s.elected = true; s.isHub = false; s.hubPid = pid; }
-                };
-                s.onJoin = function (pid) {
-                    if (s.isHub) { try { var p = s.sendCmd({ hub: true }, pid); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
-                };
-                s.onLeave = function (pid) {
-                    if (s.isHub || pid !== s.hubPid) return;
-                    s.hubPid = null; s.elected = false;
-                    hubElect(s, 2000);
-                };
-                hubSess = s;
-                hubElect(s, 2000);
-                cb(s);
-            });
-        };
-        PN.hubReq = function (params, cb) {
-            PN.hubEnsure(function (hs) {
-                if (!hs) { cb(null); return; }
-                if (!hs.elected) { setTimeout(function () { PN.hubReq(params, cb); }, 600); return; }
-                var pr = parseParams(params);
-                if (hs.isHub) {
-                    var r;
-                    try { r = hubLocal(hs, "s0", pr, hs.localKnown); } catch (e) { r = { ok: false, err: "Ошибка хаба" }; }
-                    setTimeout(function () { cb(r); }, 0);
-                } else {
-                    hs.cmdTo(hs.hubPid, { op: pr.op, kv: pr.kv }, cb);
-                }
-            });
-        };
-        PN.mediaUp = function (dataUrl, cb) {
-            PN.hubEnsure(function (hs) {
-                if (!hs || !hs.elected) { cb("Чат недоступен"); return; }
-                if (hs.isHub) {
-                    var tok = "m" + Math.random().toString(36).slice(2, 10);
-                    hs.photos[tok] = { dataUrl: dataUrl, exp: Math.floor(Date.now() / 1000) + 30 };
-                    PN.photos[tok] = dataUrl;
-                    cb(null, tok);
-                } else {
-                    hs.cmdTo(hs.hubPid, { op: "mediaup", kv: {}, dataUrl: dataUrl }, function (d) {
-                        if (d && d.ok) { PN.photos[d.tok] = dataUrl; cb(null, d.tok); }
-                        else cb("Не удалось загрузить фото");
-                    });
-                }
-            });
-        };
-        PN.photosApply = function (phd) {
-            for (var t in phd) PN.photos[t] = phd[t];
-        };
-        PN.photosPrune = function (phStr) {
-            var alive = {};
-            if (phStr) {
-                var arr = phStr.split(";");
-                for (var i = 0; i < arr.length; i++) alive[arr[i].split(":")[0]] = 1;
-            }
-            for (var t in PN.photos) if (!alive[t]) delete PN.photos[t];
-        };
-
-        /* --- личные сообщения: комната на двоих --- */
-        var pmSess = null;
-        PN.pmReq = function (op, cb) {
-            PN.ensure(function (fail) {
-                if (fail) { cb(null); return; }
-                var pr = parseParams(op);
-                if (pr.op === "pmcreate") {
-                    if (pmSess) PN.pmClose();
-                    var code = code5();
-                    var s = makeRoom("egpm-" + code);
-                    s.isHost = true; s.code = code; s.guestPid = null;
-                    s.msgs = []; s.mid = 0;
-                    s.cmdHandler = function (data, pid) {
-                        var d = data.d || {};
-                        if (d.op === "pmjoin") {
-                            if (s.guestPid && s.guestPid !== pid) return { ok: false, err: "Диалог занят" };
-                            s.guestPid = pid;
-                            return { ok: true, code: s.code, hist: s.msgs.slice() };
-                        }
-                        if (d.op === "pmmsg") {
-                            s.mid++;
-                            var line = s.mid + "|" + PN.hhmm(new Date()) + "|" + PN.escPipe((d.kv && d.kv.name) || "") + "|" + PN.escPipe((d.kv && d.kv.text) || "").slice(0, 500);
-                            s.msgs.push(line);
-                            PN.pmQueue.push(line);
-                            if (PN.pmFlush) PN.pmFlush();
-                            try { var p2 = s.sendPush({ push: "pm", line: line }, pid); if (p2 && p2.catch) p2.catch(function () {}); } catch (e2) {}
-                            return { ok: true };
-                        }
-                        return { ok: false };
-                    };
-                    s.onLeave = function (pid) {
-                        if (pid === s.guestPid && PN.pmOnLeave) PN.pmOnLeave();
-                    };
-                    pmSess = s;
-                    cb({ ok: true, code: code, role: "a" });
-                } else if (pr.op === "pmjoin") {
-                    if (pmSess) PN.pmClose();
-                    var code2 = pr.kv.code || "";
-                    var s2 = makeRoom("egpm-" + code2);
-                    s2.isHost = false; s2.hostPid = null; s2.msgs = [];
-                    var ok2 = false;
-                    var tm2 = setTimeout(function () {
-                        if (!ok2) { ok2 = true; s2.close(); cb({ ok: false, err: "Диалог не найден" }); }
-                    }, 12000);
-                    s2.onJoin = function (pid) {
-                        if (ok2) return;
-                        s2.hostPid = pid;
-                        s2.cmdTo(pid, { op: "pmjoin", kv: { name: pr.kv.name || "" } }, function (d) {
-                            if (ok2) return;
-                            ok2 = true; clearTimeout(tm2);
-                            if (d && d.ok) {
-                                var h = d.hist || [];
-                                for (var i2 = 0; i2 < h.length; i2++) PN.pmQueue.push(h[i2]);
-                                if (PN.pmFlush) PN.pmFlush();
-                            } else { s2.close(); d = { ok: false, err: "Диалог не найден" }; }
-                            cb(d);
-                        }, 9000);
-                    };
-                    s2.onLeave = function (pid) {
-                        if (pid === s2.hostPid && PN.pmOnLeave) PN.pmOnLeave();
-                    };
-                    pmSess = s2;
-                } else if (pr.op === "pmsend") {
-                    if (!pmSess) { cb({ ok: false, err: "нет соединения" }); return; }
-                    if (pmSess.isHost) {
-                        if (!pmSess.guestPid) { cb({ ok: false, err: "нет соединения" }); return; }
-                        pmSess.mid++;
-                        var line2 = pmSess.mid + "|" + PN.hhmm(new Date()) + "|" + PN.escPipe(pr.kv.name || "") + "|" + PN.escPipe(pr.kv.text || "").slice(0, 500);
-                        pmSess.msgs.push(line2);
-                        PN.pmQueue.push(line2);
-                        if (PN.pmFlush) PN.pmFlush();
-                        try { var p3 = pmSess.sendPush({ push: "pm", line: line2 }, pmSess.guestPid); if (p3 && p3.catch) p3.catch(function () {}); } catch (e3) {}
-                        cb({ ok: true });
-                    } else {
-                        if (!pmSess.hostPid) { cb({ ok: false, err: "нет соединения" }); return; }
-                        pmSess.cmdTo(pmSess.hostPid, { op: "pmmsg", kv: { name: pr.kv.name || "", text: pr.kv.text || "" } }, function (d) {
-                            if (!d) cb({ ok: false, err: "нет соединения" });
-                            else cb(d);
-                        });
-                    }
-                } else if (pr.op === "pmpoll") {
-                    if (!pmSess) { cb(null); return; }
-                    cb({ ok: true, m: PN.pmQueue.splice(0) });
-                } else if (pr.op === "pmclose") {
-                    PN.pmClose();
-                    cb({ ok: true });
-                } else cb({ ok: false });
-            });
-        };
-        PN.pmClose = function () {
-            if (pmSess) {
-                pmSess.close();
-                pmSess = null;
-            }
-            PN.pmQueue = [];
-        };
-    })();
-    </script>
-
-<script type="text/javascript">
+    <script type="text/javascript">
     (function () {
         "use strict";
         /* ==================================================
@@ -1412,75 +943,17 @@
             if (b) b.textContent = "Музыка: выкл";
         }
 
-        /* ---------- Trystero: сетевые шахматы без сервера ---------- */
-        function chessSer(st) {
-            var c = "";
-            if (st.castle.K) c += "K";
-            if (st.castle.Q) c += "Q";
-            if (st.castle.k) c += "k";
-            if (st.castle.q) c += "q";
-            return { board: st.b.map(function (x) { return x || "."; }).join(""),
-                     turn: st.turn, castle: c, ep: (typeof st.ep === "number") ? st.ep : -1 };
+        function netReq(params, cb) {
+            var x = new XMLHttpRequest();
+            x.open("GET", pageName() + "?op=" + params + "&t=" + (new Date().getTime()), true);
+            x.onreadystatechange = function () {
+                if (x.readyState !== 4 || x.status !== 200) return;
+                var d;
+                try { d = JSON.parse(x.responseText); } catch (e) { if (cb) cb({ ok: false, err: "Сервер недоступен — проверьте, что на нём включён HTTPS (см. README)" }); return; }
+                if (cb) cb(d);
+            };
+            x.send();
         }
-        function chessResp(sess) {
-            var ser = sess.st ? chessSer(sess.st) : null;
-            return { ok: true, code: sess.code, count: sess.count, players: sess.players,
-                     board: ser.board, turn: ser.turn, castle: ser.castle, ep: ser.ep,
-                     lastFrom: sess.lastFrom, lastTo: sess.lastTo, over: sess.over,
-                     wscore: sess.wscore, dscore: sess.dscore, bscore: sess.bscore,
-                     chat: sess.chat.slice(-200) };
-        }
-        var PNchess = PN.createGame({
-            prefix: "egchess-",
-            createOp: "create",
-            joinOp: "join",
-            newSession: function (sess) { sess.st = startState(); },
-            createResp: function (sess) { var r = chessResp(sess); r.role = "w"; return r; },
-            handle: function (sess, op, kv, role) {
-                if (op === "create") { var cr = chessResp(sess); cr.role = "w"; return cr; }
-                if (op === "join") {
-                    if (sess.players === 2) return { ok: false, err: "Партия уже занята" };
-                    sess.players = 2;
-                    var jr = chessResp(sess); jr.role = "b"; return jr;
-                }
-                if (op === "move") {
-                    if (!sess.st) return { ok: false, err: "Нет партии" };
-                    if (sess.over) return { ok: false, err: "Партия завершена" };
-                    if (sess.st.turn !== role) return { ok: false, err: "Сейчас не ваш ход" };
-                    var from = +kv.from, to = +kv.to, promo = kv.promo || "";
-                    var cands = legalMoves(sess.st).filter(function (x) { return x.from === from && x.to === to; });
-                    if (!cands.length) return { ok: false, err: "Ход недопустим" };
-                    var mv = cands[0];
-                    if (promo) {
-                        for (var i = 0; i < cands.length; i++) if (cands[i].promo) { mv = cands[i]; break; }
-                    }
-                    var n = apply(sess.st, mv);
-                    sess.st = n; sess.lastFrom = from; sess.lastTo = to;
-                    var ms2 = legalMoves(n);
-                    if (!ms2.length) {
-                        sess.over = inCheck(n) ? (n.turn === "w" ? 2 : 1) : 3;
-                        if (sess.over === 1) sess.wscore++;
-                        else if (sess.over === 2) sess.bscore++;
-                        else sess.dscore++;
-                    }
-                    sess.count++;
-                    return chessResp(sess);
-                }
-                if (op === "netchat") {
-                    var t = PN.escPipe(kv.text || "").slice(0, 300);
-                    sess.chatId++;
-                    sess.chat.push(sess.chatId + "|" + role + "|" + t);
-                    if (sess.chat.length > 200) sess.chat = sess.chat.slice(-200);
-                    return { ok: true, code: sess.code };
-                }
-                if (op === "resetscore") {
-                    sess.wscore = 0; sess.dscore = 0; sess.bscore = 0;
-                    return chessResp(sess);
-                }
-                return chessResp(sess);
-            }
-        });
-        function netReq(params, cb) { PNchess.req(params, cb); }
         function netStop() {
             if (netTimer) { clearInterval(netTimer); netTimer = null; }
             netLastCount = -1;
@@ -3954,75 +3427,16 @@ function showExpenseSummary() {
                 nardPtok = "p" + Math.random().toString(36).slice(2, 10) + (new Date().getTime()).toString(36);
                 try { sessionStorage.setItem("nardPtok", nardPtok); } catch (e) {}
             }
-            /* ---------- Trystero: сетевые нарды без сервера ---------- */
-            function bgSer(st) {
-                return { board: st.pts.slice(1),
-                         wbar: st.wbar || 0, bbar: st.bbar || 0, woff: st.woff || 0, boff: st.boff || 0,
-                         turn: st.turn, dice: (st.dice || []).slice(), over: st.over || 0,
-                         lastfrom: (typeof st.lastFrom === "number") ? st.lastFrom : -1,
-                         lastto: (typeof st.lastTo === "number") ? st.lastTo : -1 };
+            function nardReq(params, cb) {
+                var x = new XMLHttpRequest();
+                x.open("GET", pageFile + "?op=" + params + "&ptok=" + encodeURIComponent(nardPtok) + "&t=" + (new Date().getTime()), true);
+                x.onreadystatechange = function () {
+                    if (x.readyState !== 4 || x.status !== 200) return;
+                    var d; try { d = JSON.parse(x.responseText); } catch (e) { if (cb) cb({ ok: false, err: "Сервер недоступен — проверьте, что на нём включён HTTPS (см. README)" }); return; }
+                    if (cb) cb(d);
+                };
+                x.send();
             }
-            function bgResp(sess) {
-                var ser = sess.st ? bgSer(sess.st) : null;
-                return { ok: true, code: sess.code, count: sess.count, players: sess.players,
-                         board: ser.board, wbar: ser.wbar, bbar: ser.bbar, woff: ser.woff, boff: ser.boff,
-                         turn: ser.turn, dice: ser.dice, over: ser.over,
-                         lastfrom: ser.lastfrom, lastto: ser.lastto,
-                         chat: sess.chat.slice(-200) };
-            }
-            var PNbg = PN.createGame({
-                prefix: "egbg-",
-                createOp: "bgcreate",
-                joinOp: "bgjoin",
-                newSession: function (sess) { sess.st = startState(); },
-                createResp: function (sess) { var r = bgResp(sess); r.role = "w"; return r; },
-                handle: function (sess, op, kv, role) {
-                    if (op === "bgcreate") {
-                        sess.st = startState(); sess.count = 1; sess.players = 1;
-                        sess.chat = []; sess.chatId = 0; sess.over = 0;
-                        sess.lastFrom = -1; sess.lastTo = -1;
-                        var cr = bgResp(sess); cr.role = "w"; return cr;
-                    }
-                    if (op === "bgjoin") {
-                        if (sess.players === 2) return { ok: false, err: "Партия уже занята" };
-                        sess.players = 2;
-                        var jr = bgResp(sess); jr.role = "b"; return jr;
-                    }
-                    if (op === "bgmove") {
-                        if (!sess.st || sess.st.over) return { ok: false, err: "Партия не активна" };
-                        if (sess.st.turn !== role) return { ok: false, err: "Сейчас не ваш ход" };
-                        var from = +kv.from, to = +kv.to, die = +kv.die;
-                        var found = null, ms = legalMoves(sess.st);
-                        for (var i = 0; i < ms.length; i++) if (ms[i].from === from && ms[i].to === to && ms[i].die === die) { found = ms[i]; break; }
-                        if (!found) return { ok: false, err: "Ход недопустим" };
-                        var r2 = applyMove(sess.st, from, to, die);
-                        sess.st = r2.st;
-                        sess.count++;
-                        return bgResp(sess);
-                    }
-                    if (op === "bgnew") {
-                        sess.st = startState(); sess.count++;
-                        sess.lastFrom = -1; sess.lastTo = -1;
-                        return bgResp(sess);
-                    }
-                    if (op === "bgpass") {
-                        if (sess.st && !sess.st.over && legalMoves(sess.st).length === 0) {
-                            switchTurn(sess.st);
-                            sess.count++;
-                        }
-                        return bgResp(sess);
-                    }
-                    if (op === "bgchat") {
-                        var t = PN.escPipe(kv.text || "").slice(0, 300);
-                        sess.chatId++;
-                        sess.chat.push(sess.chatId + "|" + role + "|" + t);
-                        if (sess.chat.length > 200) sess.chat = sess.chat.slice(-200);
-                        return { ok: true, code: sess.code };
-                    }
-                    return bgResp(sess);
-                }
-            });
-            function nardReq(params, cb) { PNbg.req(params, cb); }
             function parseNet(d) {
                 return {
                     pts: [0].concat(d.board || []), wbar: d.wbar || 0, bbar: d.bbar || 0, woff: d.woff || 0, boff: d.boff || 0,
@@ -4341,7 +3755,17 @@ window.__selectGame = function (id) {
         window.addEventListener("focus", function () { unread = 0; applyBadge(); syncWorker(); });
 
         /* ---------- запросы ---------- */
-        function chatReq(params, cb) { PN.hubReq(params, cb); }
+        function chatReq(params, cb) {
+            var x = new XMLHttpRequest();
+            x.open("GET", pageName + "?op=" + params + "&t=" + (new Date().getTime()), true);
+            x.onreadystatechange = function () {
+                if (x.readyState !== 4 || x.status !== 200) return;
+                var d;
+                try { d = JSON.parse(x.responseText); } catch (e) { if (cb) cb({ ok: false, err: "Сервер недоступен — проверьте, что на нём включён HTTPS (см. README)" }); return; }
+                if (cb) cb(d);
+            };
+            x.send();
+        }
 
         /* ---------- лайки ---------- */
         function likeBtn(id) {
@@ -4513,7 +3937,7 @@ window.__selectGame = function (id) {
                     var pim = document.createElement("img");
                     pim.className = "chat-photo";
                     pim.alt = "фото";
-                    pim.src = window.PN.photos[ph] || "";
+                    pim.src = pageName + "?op=mediaget&tok=" + ph + "&t=" + (new Date().getTime());
                     pim.onclick = (function (u) { return function () { openLightbox(u); }; })(pim.src);
                     div.appendChild(pim);
                     var ptimer = document.createElement("div");
@@ -4567,7 +3991,6 @@ window.__selectGame = function (id) {
                 if (d.ok === false) return;
                 if (d.sid) mySid = d.sid;
                 if (typeof d.ph === "string") applyPhMap(d.ph);
-                if (window.PN) { PN.photosPrune(d.ph); PN.photosApply(d.phd || {}); }
                 applyLikes(d.l, d.mine);
                 renderList(d.m);
                 chatLoaded = true;
@@ -4640,7 +4063,18 @@ window.__selectGame = function (id) {
             phHint.style.color = "#dc2626";
             phHint.textContent = msg;
         }
-        function uploadPhoto(dataUrl, cb) { PN.mediaUp(dataUrl, cb); }
+        function uploadPhoto(dataUrl, cb) {
+            var x = new XMLHttpRequest();
+            x.open("POST", pageName + "?op=mediaup&t=" + (new Date().getTime()), true);
+            x.onreadystatechange = function () {
+                if (x.readyState !== 4) return;
+                var d = null;
+                try { d = JSON.parse(x.responseText); } catch (e) {}
+                if (d && d.ok) cb(null, d.tok);
+                else cb((d && d.err) ? d.err : ("Не удалось загрузить фото (HTTP " + x.status + ")"));
+            };
+            x.send(dataUrl);
+        }
         function pickPhoto() {
             var f = fileInput.files && fileInput.files[0];
             fileInput.value = "";
@@ -4659,7 +4093,7 @@ window.__selectGame = function (id) {
                     var ctx = c.getContext("2d");
                     ctx.drawImage(img, 0, 0, c.width, c.height);
                     var dataUrl = c.toDataURL("image/jpeg", 0.85);
-                    if (Math.round(dataUrl.length * 0.75) > 350 * 1024) { phError("Фото больше 350 КБ — попробуйте другое"); return; }
+                    if (Math.round(dataUrl.length * 0.75) > 700 * 1024) { phError("Фото больше 700 КБ — попробуйте другое"); return; }
                     uploadPhoto(dataUrl, function (err, tok) {
                         if (err) { phError(err); return; }
                         phTok = tok;
@@ -4757,6 +4191,10 @@ window.__selectGame = function (id) {
         nameInput.addEventListener("keyup", checkNameSoon);
         nameInput.addEventListener("change", checkNameSoon);
 
+        if (navigator.serviceWorker) {
+            try { navigator.serviceWorker.register(pageName + "?op=sw").catch(function () {}); } catch (e) {}
+        }
+
         poll();
         setInterval(poll, 2500);
         setInterval(syncWorker, 30000);
@@ -4778,7 +4216,19 @@ window.__selectGame = function (id) {
             function pmInfoSet(t) { pmInfo.textContent = t; if (pmInfoChat) pmInfoChat.textContent = t; }
             var pmCode = null, pmRole = null, pmLast = 0, pmTimer = null, pmLastSend = 0;
 
-            function pmReq(op, cb) { PN.pmReq(op, cb); }
+            function pmReq(op, cb) {
+                try {
+                    var x = new XMLHttpRequest();
+                    x.open("GET", pmPageName + "?op=" + op, true);
+                    x.onreadystatechange = function () {
+                        if (x.readyState !== 4) return;
+                        var d = null;
+                        try { d = JSON.parse(x.responseText); } catch (e) { }
+                        if (cb) cb(d);
+                    };
+                    x.send();
+                } catch (e) { if (cb) cb(null); }
+            }
             function pmName() {
                 var ni = document.getElementById("chatName");
                 return ni ? ni.value.trim().slice(0, 50) : "";
@@ -4806,7 +4256,13 @@ window.__selectGame = function (id) {
                 pmStopTimer();
                 var c = pmCode;
                 pmCode = null; pmRole = null; pmLast = 0;
-                if (window.PN) PN.pmClose();
+                if (c) {
+                    try {
+                        var x = new XMLHttpRequest();
+                        x.open("GET", pmPageName + "?op=pmclose&code=" + encodeURIComponent(c), true);
+                        x.send();
+                    } catch (e) { }
+                }
             }
             function pmLeaveLocal(msg) {
                 pmCloseNow();
@@ -4901,10 +4357,20 @@ window.__selectGame = function (id) {
             pmMsg.onkeydown = function (e) { if (e.key === "Enter" || e.keyCode === 13) pmSendMsg(); };
             document.getElementById("pmLeave").onclick = function () { pmLeaveLocal(""); };
 
-            if (window.PN) PN.pmOnLeave = function () { if (pmCode) pmLeaveLocal("Собеседник покинул диалог — переписка удалена"); };
-            if (window.PN) PN.pmFlush = pmPollOnce;
-
-            /* очистку при выходе выполняет PN.shutdown */
+            /* уход со страницы тоже считается выходом */
+            window.addEventListener("beforeunload", function () {
+                if (!pmCode) return;
+                try {
+                    var x = new XMLHttpRequest();
+                    x.open("GET", pmPageName + "?op=pmclose&code=" + encodeURIComponent(pmCode), false);
+                    x.send();
+                } catch (e) { }
+            });
+            if (navigator.sendBeacon) {
+                window.addEventListener("pagehide", function () {
+                    if (pmCode) navigator.sendBeacon(pmPageName + "?op=pmclose&code=" + encodeURIComponent(pmCode));
+                });
+            }
         })();
     </script>
      <footer class="site-footer">
