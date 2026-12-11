@@ -397,7 +397,7 @@
 
         <script type="text/javascript">
     /* ============================================================
-       PeerNet v5.3 — сетевой слой на WebRTC (Trystero) без сервера.
+       PeerNet v5.3.1 — сетевой слой на WebRTC (Trystero) без сервера.
        Сигналинг: Nostr-релеи -> MQTT-брокеры -> BitTorrent-трекеры.
        Добавлен TURN для сложных NAT и диагностическая панель
        (правый нижний угол; клик — свернуть/развернуть).
@@ -642,12 +642,14 @@
                 s.wscore = 0; s.dscore = 0; s.bscore = 0; s.over = 0; s.lastFrom = -1; s.lastTo = -1;
                 var settled = false;
                 var tm = setTimeout(function () {
-                    if (!settled) { settled = true; s.close(); PN.note("хост " + code + " не найден за 12 с"); cb(null); }
-                }, 12000);
+                    if (!settled) { settled = true; s.close(); PN.note("хост " + code + " не найден за 20 с"); cb({ ok: false, err: "Хост не найден за 20 с. Проверьте, что вкладка с партией открыта и код совпадает" }); }
+                }, 20000);
+                var joinedOnce = false;
                 function sendJoin(pid) {
                     s.cmdTo(pid, { op: cfg.joinOp, kv: { code: code } }, function (d) {
                         if (!settled) { settled = true; clearTimeout(tm); }
-                        if (d && d.ok) { s.hostPid = pid; cb(d); }
+                        if (d && d.ok) { s.hostPid = pid; joinedOnce = true; cb(d); }
+                        else if (!joinedOnce) { s.close(); PN.note("join: " + ((d && d.err) || "нет ответа")); cb(d || null); }
                         else PN.note("join: " + ((d && d.err) || "нет ответа"));
                     }, 9000);
                 }
@@ -663,9 +665,9 @@
             }
             function req(params, cb) {
                 var pr = parseParams(params);
-                if (PN.failed) { cb(null); return; }
+                if (PN.failed) { cb({ ok: false, err: PN.errDetail || "Не удалось загрузить сетевую библиотеку" }); return; }
                 PN.ensure(function (fail) {
-                    if (fail) { cb(null); return; }
+                    if (fail) { cb({ ok: false, err: PN.errDetail || "Не удалось загрузить сетевую библиотеку" }); return; }
                     if (sess && sess.isHost && pr.op !== cfg.createOp && pr.op !== cfg.joinOp) {
                         var prev = sess.count;
                         var r;
@@ -791,7 +793,7 @@
             if (hubSess && !hubSess.closed) { cb(hubSess); return; }
             hubSess = null;
             PN.ensure(function (fail) {
-                if (fail) { cb(null); return; }
+                if (fail) { cb({ ok: false, err: PN.errDetail || "Не удалось загрузить сетевую библиотеку" }); return; }
                 var s = makeRoom(HUB, "чат");
                 s.isHub = false; s.elected = false; s.hubPid = null;
                 s.msgs = []; s.likes = {}; s.mine = {}; s.photos = {};
@@ -867,7 +869,7 @@
         var pmSess = null;
         PN.pmReq = function (op, cb) {
             PN.ensure(function (fail) {
-                if (fail) { cb(null); return; }
+                if (fail) { cb({ ok: false, err: PN.errDetail || "Не удалось загрузить сетевую библиотеку" }); return; }
                 var pr = parseParams(op);
                 if (pr.op === "pmcreate") {
                     if (pmSess) PN.pmClose();
@@ -966,7 +968,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("Сеть: " + (PN.ready ? PN.diag.strat + " (" + PN.diag.lib + ")" : (PN.failed ? "не загрузилась" : "загрузка…")));
+            lines.push("PN v5.3.1 · Сеть: " + (PN.ready ? PN.diag.strat + " (" + PN.diag.lib + ")" : (PN.failed ? "не загрузилась" : "загрузка…")));
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
                 var r = PN.rooms[i];
