@@ -397,7 +397,7 @@
 
         <script type="text/javascript">
     /* ============================================================
-       PeerNet v5.2 — сетевой слой на WebRTC (Trystero) без сервера.
+       PeerNet v5.3 — сетевой слой на WebRTC (Trystero) без сервера.
        Сигналинг: Nostr-релеи -> MQTT-брокеры -> BitTorrent-трекеры.
        Добавлен TURN для сложных NAT и диагностическая панель
        (правый нижний угол; клик — свернуть/развернуть).
@@ -435,7 +435,8 @@
             { urls: "stun:stun.l.google.com:19302" },
             { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
             { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
-            { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
+            { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" },
+            { urls: "turn:openrelay.metered.ca:3478", username: "openrelayproject", credential: "openrelayproject" }
         ] };
         var NOSTR_RELAYS = ["relay.damus.io", "nos.lol", "nostr.mom", "relay.snort.social",
                             "relay.nostraddress.com", "yabu.me/v2", "relay.fountain.fm", "nostr.wine"];
@@ -526,11 +527,15 @@
                 }
                 PN.diag.socks = vals.length;
                 PN.diag.socksOpen = open;
-                if (open === 0) {
-                    PN.note("Релеи Nostr не отвечают — переключаюсь на MQTT");
-                    loadAt(2);
-                }
-            }, 8000);
+                                    if (open === 0) {
+                        var anyPeer = false;
+                        for (var i2 = 0; i2 < PN.rooms.length; i2++) {
+                            for (var p2 in PN.rooms[i2].peers) { anyPeer = true; break; }
+                            if (anyPeer) break;
+                        }
+                        if (!anyPeer) { PN.note("Релеи Nostr не отвечают — переключаюсь на MQTT"); loadAt(2); }
+                    }
+            }, 12000);
         }
 
         function makeRoom(name, tag) {
@@ -556,7 +561,9 @@
                     var f = sess.pend[data.rid]; delete sess.pend[data.rid]; f(data.r);
                 }
             });
-            c3[1](function (data) { if (data && data.push) PN.onPush(data); });
+            c3[1](function (data) {
+                if (data && data.push) { if (sess.onStatePush) { try { sess.onStatePush(data); } catch (e) {} } PN.onPush(data); }
+            });
             room.onPeerJoin(function (pid) {
                 sess.peers[pid] = 1;
                 PN.note("+ пир в " + name);
@@ -601,6 +608,10 @@
         PN.createGame = function (cfg) {
             var sess = null;
             function cleanup() { if (sess) { sess.close(); sess = null; } }
+            function tryPush(s, r) {
+                if (!s.guestPid || !r || r.ok === false) return;
+                try { var p = s.sendPush({ push: "state", d: r }, s.guestPid); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+            }
             function startHost(cb) {
                 var code = code5();
                 var s = makeRoom(cfg.prefix + code, cfg.tag);
@@ -610,9 +621,13 @@
                 if (cfg.newSession) cfg.newSession(s);
                 s.cmdHandler = function (data, pid) {
                     var d = data.d || {};
-                    if (d.op !== cfg.joinOp && s.guestPid !== pid) return { ok: false, err: "Нет доступа" };
+                    if (d.op === cfg.joinOp) {
+                        if (s.guestPid && s.guestPid !== pid) return { ok: false, err: "Партия уже занята" };
+                        s.guestPid = pid; s.players = 2;
+                    } else if (s.guestPid !== pid) return { ok: false, err: "Нет доступа" };
+                    var prev = s.count;
                     var r = cfg.handle(s, d.op, d.kv || {}, "b");
-                    if (d.op === cfg.joinOp && r && r.ok) s.guestPid = pid;
+                    if (r && r.ok !== false && s.count !== prev) tryPush(s, r);
                     return r;
                 };
                 s.onLeave = function (pid) {
@@ -629,15 +644,21 @@
                 var tm = setTimeout(function () {
                     if (!settled) { settled = true; s.close(); PN.note("хост " + code + " не найден за 12 с"); cb(null); }
                 }, 12000);
-                s.onJoin = function (pid) {
-                    if (settled) return;
-                    s.hostPid = pid;
+                function sendJoin(pid) {
                     s.cmdTo(pid, { op: cfg.joinOp, kv: { code: code } }, function (d) {
-                        if (settled) return;
-                        settled = true; clearTimeout(tm);
-                        if (d && d.ok) cb(d);
-                        else { s.close(); cb(d || null); }
+                        if (!settled) { settled = true; clearTimeout(tm); }
+                        if (d && d.ok) { s.hostPid = pid; cb(d); }
+                        else PN.note("join: " + ((d && d.err) || "нет ответа"));
                     }, 9000);
+                }
+                s.onJoin = function (pid) {
+                    if (s.hostPid && pid !== s.hostPid) return;
+                    s.hostPid = pid;
+                    sendJoin(pid);
+                };
+                s.onStatePush = function (data) {
+                    if (!cfg.applyPush) return;
+                    try { cfg.applyPush(data && data.d); } catch (e) {}
                 };
             }
             function req(params, cb) {
@@ -646,9 +667,11 @@
                 PN.ensure(function (fail) {
                     if (fail) { cb(null); return; }
                     if (sess && sess.isHost && pr.op !== cfg.createOp && pr.op !== cfg.joinOp) {
+                        var prev = sess.count;
                         var r;
                         try { r = cfg.handle(sess, pr.op, pr.kv, "w") || { ok: false }; }
                         catch (e) { r = { ok: false, err: "Ошибка хоста" }; }
+                        if (r && r.ok !== false && sess.count !== prev) tryPush(sess, r);
                         setTimeout(function () { cb(r); }, 0);
                         return;
                     }
@@ -1531,7 +1554,9 @@
             if (st.castle.Q) c += "Q";
             if (st.castle.k) c += "k";
             if (st.castle.q) c += "q";
-            return { board: st.b.map(function (x) { return x || "."; }).join(""),
+            var parts = [], bi2;
+            for (bi2 = 0; bi2 < 64; bi2++) parts.push(st.b[bi2] || ".");
+            return { board: parts.join(""),
                      turn: st.turn, castle: c, ep: (typeof st.ep === "number") ? st.ep : -1 };
         }
         function chessResp(sess) {
@@ -1549,10 +1574,10 @@
             joinOp: "join",
             newSession: function (sess) { sess.st = startState(); },
             createResp: function (sess) { var r = chessResp(sess); r.role = "w"; return r; },
+                applyPush: function (d) { if (d && d.count !== netLastCount) { netLastCount = d.count; applyNetState(d); } },
             handle: function (sess, op, kv, role) {
                 if (op === "create") { var cr = chessResp(sess); cr.role = "w"; return cr; }
                 if (op === "join") {
-                    if (sess.players === 2) return { ok: false, err: "Партия уже занята" };
                     sess.players = 2;
                     var jr = chessResp(sess); jr.role = "b"; return jr;
                 }
@@ -1600,7 +1625,7 @@
         }
         function netStartPoll() {
             netStop();
-            netTimer = setInterval(netPoll, 1800);
+            netTimer = setInterval(netPoll, 1200);
         }
         function netPoll() {
             if (chessMode !== "net" || !netCode) return;
@@ -4090,6 +4115,7 @@ function showExpenseSummary() {
                 joinOp: "bgjoin",
                 newSession: function (sess) { sess.st = startState(); },
                 createResp: function (sess) { var r = bgResp(sess); r.role = "w"; return r; },
+                applyPush: function (d) { if (d) applyNet(d); },
                 handle: function (sess, op, kv, role) {
                     if (op === "bgcreate") {
                         sess.st = startState(); sess.count = 1; sess.players = 1;
@@ -4098,7 +4124,6 @@ function showExpenseSummary() {
                         var cr = bgResp(sess); cr.role = "w"; return cr;
                     }
                     if (op === "bgjoin") {
-                        if (sess.players === 2) return { ok: false, err: "Партия уже занята" };
                         sess.players = 2;
                         var jr = bgResp(sess); jr.role = "b"; return jr;
                     }
@@ -4163,7 +4188,7 @@ function showExpenseSummary() {
                         if (d.count !== bgCount) applyNet(d);
                         else if (d.chat && d.chat.length) bgChatApply(d.chat);
                     });
-                }, 1800);
+                }, 1200);
             }
             function bgChatApply(chat) {
                 if (!netChatLog) return;
