@@ -397,7 +397,7 @@
 
         <script type="text/javascript">
     /* ============================================================
-       PeerNet v6 — основной канал: сервер (IIS); резерв: прямая связь (Trystero).
+       PeerNet v6.1 — основной канал: сервер (IIS); резерв: прямая связь (Trystero).
        Сигналинг: Nostr-релеи -> MQTT-брокеры -> BitTorrent-трекеры.
        Добавлен TURN для сложных NAT и диагностическая панель
        (правый нижний угол; клик — свернуть/развернуть).
@@ -968,7 +968,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("PN v6 · " + (PN.serverOk ? "сервер — основной канал" : (PN.serverDead ? "сервер недоступен — резерв P2P" : (PN.ready ? "Сеть: " + PN.diag.strat + " (" + PN.diag.lib + ")" : (PN.failed ? "сеть не загрузилась" : "Сеть: загрузка…")))));
+            lines.push("PN v6.1 · " + (PN.serverOk ? "сервер — основной канал" : (PN.serverDead ? "сервер недоступен — резерв P2P" : (PN.ready ? "Сеть: " + PN.diag.strat + " (" + PN.diag.lib + ")" : (PN.failed ? "сеть не загрузилась" : "Сеть: загрузка…")))));
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
                 var r = PN.rooms[i];
@@ -1641,7 +1641,7 @@
                     var d = null;
                     try { if (x.status === 200) d = JSON.parse(x.responseText); } catch (e2) {}
                     if (d) { PN.serverOk = true; PN.serverDead = false; once(d); }
-                    else if (x.status === 0 && !PN.serverOk) { PN.serverDead = true; PN.note("Сервер недоступен — прямой канал"); p2p(); }
+                    else if ((x.status === 0 || x.status === 404) && !PN.serverOk) { PN.serverDead = true; PN.note("Сервер недоступен — прямой канал"); p2p(); }
                 };
                 x.send();
                 setTimeout(function () { if (x.readyState !== 4) { try { x.abort(); } catch (e3) {} } }, 6000);
@@ -1732,7 +1732,17 @@
             ChessSnd.unlock();
             netInfoEl.textContent = "Присоединяемся...";
             netReq("join&code=" + encodeURIComponent(code), function (d) {
-                if (!d || !d.ok) { netInfoEl.textContent = "Ошибка: " + ((d && d.err) || "сервер не ответил"); return; }
+                if (!d || !d.ok) {
+                    var em = ((d && d.err) || "сервер не ответил");
+                    if (em === "game not found") em = "партия с таким кодом не найдена";
+                    else if (em === "game is full") em = "в партии уже двое игроков";
+                    netInfoEl.textContent = "Ошибка: " + em;
+                    return;
+                }
+                if (d.role === "w") {
+                    netInfoEl.textContent = "Этот браузер уже держит белыми в этой партии: сервер различает игроков по сессии браузера. Откройте сайт вторым в другом браузере, приватном окне или с другого устройства — и введите код там.";
+                    return;
+                }
                 netCode = d.code; netRole = d.role || "b"; netLastCount = d.count;
                 netChatSeen = 0;
                 document.getElementById("netChatBox").style.display = "block";
@@ -4208,7 +4218,7 @@ function showExpenseSummary() {
                         var d = null;
                         try { if (x.status === 200) d = JSON.parse(x.responseText); } catch (e2) {}
                         if (d) { PN.serverOk = true; PN.serverDead = false; once(d); }
-                        else if (x.status === 0 && !PN.serverOk) { PN.serverDead = true; PN.note("Сервер недоступен — прямой канал"); p2p(); }
+                        else if ((x.status === 0 || x.status === 404) && !PN.serverOk) { PN.serverDead = true; PN.note("Сервер недоступен — прямой канал"); p2p(); }
                     };
                     x.send();
                     setTimeout(function () { if (x.readyState !== 4) { try { x.abort(); } catch (e3) {} } }, 6000);
