@@ -397,7 +397,7 @@
 
         <script type="text/javascript">
     /* ============================================================
-       PeerNet v6.2 — основной канал: сервер (IIS); резерв: прямая связь (Trystero).
+       PeerNet v7 — резерв: прямая связь; основной канал шахмат/нард — NT (ntfy.sh) в игровом блоке (Trystero).
        Сигналинг: Nostr-релеи -> MQTT-брокеры -> BitTorrent-трекеры.
        Добавлен TURN для сложных NAT и диагностическая панель
        (правый нижний угол; клик — свернуть/развернуть).
@@ -686,7 +686,7 @@
                     cb(null);
                 });
             }
-            return { req: req };
+            return { req: req, handle: cfg.handle };
         };
 
         /* --- общий чат: хаб (избрание по минимальному selfId) + гости --- */
@@ -968,7 +968,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("PN v6.2 · " + (PN.serverOk ? "сервер — основной канал" : (PN.serverDead ? "сервер недоступен — резерв P2P" : (PN.ready ? "Сеть: " + PN.diag.strat + " (" + PN.diag.lib + ")" : (PN.failed ? "сеть не загрузилась" : "Сеть: загрузка…")))));
+            lines.push("NT v7 · шахматы/нарды: облачный канал ntfy" + (window.NT && window.NT.off() ? " недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1013,6 +1013,323 @@
 <script type="text/javascript">
     (function () {
         "use strict";
+
+        /*NTCORE-START*/
+        /* ---------- NT v7 — облачный канал сетевых игр (ntfy.sh) ----------
+           Основной канал сетевых шахмат и нард: игроки общаются через pub/sub
+           ntfy.sh — без своего сервера, регистраций и настроек; работает с
+           любого адреса (GitHub Pages, HTTP или HTTPS). Хост (создатель)
+           держит состояние партии у себя: его вкладка должна быть открыта.
+           Резерв: прямая связь (Trystero). */
+        var NT = (function () {
+            "use strict";
+            var BASE = "https://ntfy.sh";
+            var MAXMSG = 3200;
+            var BEACON = 25000;
+            var fails = 0, OFF = false;
+
+            function rnd5() {
+                var A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", s = "", i;
+                for (i = 0; i < 5; i++) s += A.charAt(Math.floor(Math.random() * A.length));
+                return s;
+            }
+            function note(s) { try { PN.note(s); } catch (e) {} }
+            function parseP(str) {
+                try { return PN.parseParams(str); } catch (e) {}
+                var parts = String(str).split("&"), op = parts.shift(), kv = {}, i, p;
+                for (i = 0; i < parts.length; i++) {
+                    p = parts[i].split("=");
+                    kv[p[0]] = p.length > 1 ? decodeURIComponent(p.slice(1).join("=")) : "";
+                }
+                return { op: op, kv: kv };
+            }
+
+            function mkGame(topic, api) {
+                return { topic: topic, api: api, role: null, sess: null,
+                         cid: "c" + Math.random().toString(36).slice(2, 10),
+                         since: 0, done: {}, doneQ: [], pend: {}, ridN: 0,
+                         tick: null, lastPub: 0, lastGuestOp: 0 };
+            }
+            function markDone(g, id) {
+                if (g.done[id]) return false;
+                g.done[id] = 1; g.doneQ.push(id);
+                if (g.doneQ.length > 300) delete g.done[g.doneQ.shift()];
+                return true;
+            }
+
+            /* публикация: POST на https://ntfy.sh/<topic> без Content-Type —
+               простой запрос без предпроверки CORS; тело — JSON-конверт */
+            function publish(g, obj, ok, fail) {
+                var body;
+                try { body = JSON.stringify(obj); } catch (e) { if (fail) fail(); return; }
+                if (body.length > MAXMSG + 120) { note("сообщение не влезло в канал"); if (fail) fail(); return; }
+                var settled = false;
+                function fin(res) { if (settled) return; settled = true; if (res && ok) ok(); if (!res && fail) fail(); }
+                try {
+                    var x = new XMLHttpRequest();
+                    x.open("POST", BASE + "/" + g.topic, true);
+                    x.onreadystatechange = function () { if (x.readyState !== 4) return; fin(x.status === 200); };
+                    x.send(body);
+                    setTimeout(function () { fin(false); }, 9000);
+                } catch (e) { fin(false); }
+            }
+
+            function fetchNew(g, sinceAll, cb) {
+                var since = sinceAll ? 0 : Math.max(0, (g.since || 0) - 8);
+                var url = BASE + "/" + g.topic + "/json?poll=1&since=" + since + "&q=" + (new Date().getTime());
+                var settled = false;
+                function fin(res) { if (settled) return; settled = true; cb(res); }
+                try {
+                    var x = new XMLHttpRequest();
+                    x.open("GET", url, true);
+                    x.onreadystatechange = function () {
+                        if (x.readyState !== 4) return;
+                        var evs = null, arr = null, i, e, ls;
+                        if (x.status === 200) {
+                            try { arr = JSON.parse(x.responseText); } catch (e1) { arr = null; }
+                            if (Array.isArray(arr)) {
+                                evs = [];
+                                for (i = 0; i < arr.length; i++) { e = arr[i]; if (e && e.event === "message" && e.id) evs.push(e); }
+                            } else {
+                                evs = []; ls = String(x.responseText || "").split("\n");
+                                for (i = 0; i < ls.length; i++) {
+                                    if (!ls[i]) continue;
+                                    try { e = JSON.parse(ls[i]); } catch (e2) { continue; }
+                                    if (e && e.event === "message" && e.id) evs.push(e);
+                                }
+                            }
+                        }
+                        fin(evs);
+                    };
+                    x.send();
+                    setTimeout(function () { fin(null); }, 9000);
+                } catch (e) { fin(null); }
+            }
+
+            function applyResp(g, d) {
+                var s = g.sess, i, ch, id, parts;
+                if (!s || !d) return;
+                ch = d.chat || [];
+                for (i = 0; i < ch.length; i++) {
+                    parts = String(ch[i]).split("|");
+                    id = parseInt(parts[0], 10) || 0;
+                    if (id > s.chatId) { s.chat.push(String(ch[i])); s.chatId = id; }
+                }
+                if (s.chat.length > 200) s.chat = s.chat.slice(-200);
+                if (typeof d.wscore === "number") s.wscore = d.wscore;
+                if (typeof d.dscore === "number") s.dscore = d.dscore;
+                if (typeof d.bscore === "number") s.bscore = d.bscore;
+                if (d.players) s.players = Math.max(s.players || 0, d.players);
+                if (typeof d.count === "number" && d.count > s.count) {
+                    s.count = d.count;
+                    s.over = d.over || 0;
+                    s.lastFrom = (typeof d[g.api.lf] === "number") ? d[g.api.lf] : -1;
+                    s.lastTo = (typeof d[g.api.lt] === "number") ? d[g.api.lt] : -1;
+                    if (d.board) s.st = g.api.parse(d);
+                }
+            }
+
+            function mkResp(g, rid, d) {
+                if (d && d.chat && d.chat.length > 2) d.chat = d.chat.slice(-2);
+                return { t: "resp", rid: rid || "", from: g.cid, d: d };
+            }
+
+            function runOp(g, op, kv, role, rid, cb) {
+                var s = g.sess, d, prev = s.count;
+                if (op === g.api.chatOp) {
+                    try { g.api.handle(s, op, kv, role); } catch (e) {}
+                    var d0 = { ok: true, code: s.code, chat: s.chat.slice(-2) };
+                    if (cb) cb(d0);
+                    publish(g, mkResp(g, rid, d0));
+                    return;
+                }
+                try { d = g.api.handle(s, op, kv, role) || { ok: false }; }
+                catch (e) { d = { ok: false, err: "Ошибка обработки" }; }
+                if (d && d.ok !== false) {
+                    if (s.count <= prev) s.count = prev + 1;
+                    d = g.api.resp(s);
+                } else {
+                    var e2 = (d && d.err) || "Ход отклонён";
+                    d = g.api.resp(s); d.ok = false; d.err = e2;
+                }
+                if (cb) cb(d);
+                publish(g, mkResp(g, rid, d));
+            }
+
+            function hostHandle(g, m) {
+                var s = g.sess;
+                if (!s) return;
+                if (m.op === g.api.joinOp) {
+                    if ((s.players || 0) >= 2 && (Date.now() - (g.lastGuestOp || 0)) < 90000) {
+                        publish(g, mkResp(g, m.rid, { ok: false, err: "game is full" }));
+                        return;
+                    }
+                    s.players = 2; s.count = (s.count || 0) + 1;
+                    g.lastGuestOp = Date.now();
+                    var jr = g.api.resp(s); jr.role = "b";
+                    publish(g, mkResp(g, m.rid, jr));
+                    return;
+                }
+                if (m.role === "b") g.lastGuestOp = Date.now();
+                runOp(g, m.op, m.kv || {}, m.role || "b", m.rid, null);
+            }
+
+            function sendOp(g, op, kv, cb, timeout) {
+                var rid = g.cid + "-g" + (++g.ridN), done = false;
+                function settle(d) { if (done) return; done = true; if (g.pend[rid]) delete g.pend[rid]; if (cb) cb(d); }
+                g.pend[rid] = function (d) { settle(d); };
+                publish(g, { t: "op", rid: rid, op: op, kv: kv, role: "b", from: g.cid }, null, function () {
+                    settle({ ok: false, err: "Канал не отвечает — проверьте интернет" });
+                });
+                setTimeout(function () {
+                    if (!done) settle({ ok: false, err: "Соперник не отвечает. Проверьте, что вкладка соперника открыта" });
+                }, timeout || 9000);
+            }
+
+            function tick(g) {
+                var wait = false, k;
+                for (k in g.pend) { wait = true; break; }
+                if (g.role !== "w" && document.hidden && !wait) return;
+                fetchNew(g, false, function (evs) {
+                    if (evs === null) { note("облачный канал не отвечает (опрос)"); return; }
+                    var i, e, m, f;
+                    for (i = 0; i < evs.length; i++) {
+                        e = evs[i];
+                        if (!markDone(g, e.id)) continue;
+                        if (typeof e.time === "number" && e.time > (g.since || 0)) g.since = e.time;
+                        m = null;
+                        try { m = JSON.parse(e.message || ""); } catch (er) { m = null; }
+                        if (!m || (m.t !== "op" && m.t !== "resp")) continue;
+                        if (m.from === g.cid) continue;
+                        if (m.t === "op" && g.role === "w") hostHandle(g, m);
+                        else if (m.t === "resp") {
+                            applyResp(g, m.d);
+                            if (m.rid && g.pend[m.rid]) { f = g.pend[m.rid]; delete g.pend[m.rid]; try { f(m.d); } catch (e2) {} }
+                        }
+                    }
+                    if (g.role === "w" && g.sess && (Date.now() - g.lastPub > BEACON)) {
+                        g.lastPub = Date.now();
+                        publish(g, mkResp(g, "", g.api.resp(g.sess)));
+                    }
+                });
+            }
+
+            function initSess(api, code, isHost) {
+                var s = { code: code, st: null, count: isHost ? 1 : 0, players: isHost ? 1 : 2,
+                          chat: [], chatId: 0, over: 0, lastFrom: -1, lastTo: -1,
+                          wscore: 0, dscore: 0, bscore: 0 };
+                api.newSession(s);
+                return s;
+            }
+
+            function channel(api) {
+                var cur = null;
+                function stop() {
+                    if (cur) { try { clearInterval(cur.tick); } catch (e) {} cur = null; }
+                }
+                function req(params, cb) {
+                    if (OFF) { cb(null); return; }
+                    var pr = parseP(params);
+                    if (pr.op === api.createOp) {
+                        stop();
+                        var code = rnd5();
+                        var g = mkGame(api.topicPrefix + code, api);
+                        g.role = "w"; g.sess = initSess(api, code, true);
+                        cur = g;
+                        publish(g, mkResp(g, "c0", api.resp(g.sess)), function () {
+                            g.lastPub = Date.now();
+                            g.tick = setInterval(function () { tick(g); }, 1100);
+                            note("создана партия " + code + " (облачный канал)");
+                            var d = api.resp(g.sess); d.role = "w"; cb(d);
+                        }, function () {
+                            cur = null;
+                            if (++fails >= 3) OFF = true;
+                            note("облако недоступно — резерв: прямая связь");
+                            cb(null);
+                        });
+                        return;
+                    }
+                    if (pr.op === api.joinOp) {
+                        var code2 = String(pr.kv.code || "").toUpperCase();
+                        if (!/^[A-Z0-9]{4,10}$/.test(code2)) { cb({ ok: false, err: "Некорректный код" }); return; }
+                        var g2 = mkGame(api.topicPrefix + code2, api);
+                        var tries = 0;
+                        function joinFetch() {
+                            fetchNew(g2, true, function (evs) {
+                                if (evs === null) {
+                                    if (++fails >= 3) OFF = true;
+                                    note("облако недоступно — резерв: прямая связь");
+                                    cb(null); return;
+                                }
+                                if (evs.length === 0 && tries < 3) {
+                                    tries++;
+                                    setTimeout(joinFetch, 800);
+                                    return;
+                                }
+                                fails = 0;
+                                var best = null, i, m;
+                                for (i = 0; i < evs.length; i++) {
+                                    try { m = JSON.parse(evs[i].message || ""); } catch (e) { m = null; }
+                                    if (m && m.t === "resp" && m.d && m.d.ok !== false && typeof m.d.count === "number" && m.d.board) {
+                                        if (!best || m.d.count > best.d.count) best = m;
+                                    }
+                                }
+                                if (!best) { cb({ ok: false, err: "game not found" }); return; }
+                            stop();
+                            g2.role = "b"; g2.sess = initSess(api, code2, false);
+                            applyResp(g2, best.d);
+                            g2.tick = setInterval(function () { tick(g2); }, 1100);
+                            cur = g2;
+                            var rid = g2.cid + "-j" + (++g2.ridN), done = false;
+                            g2.pend[rid] = function (dd) {
+                                if (done) return; done = true;
+                                if (!dd || dd.ok === false) {
+                                    try { clearInterval(g2.tick); } catch (e) {}
+                                    if (cur === g2) cur = null;
+                                }
+                                cb(dd);
+                            };
+                            publish(g2, { t: "op", rid: rid, op: api.joinOp, kv: { code: code2 }, role: "b", from: g2.cid }, null, function () {
+                                if (done) return; done = true; delete g2.pend[rid];
+                                try { clearInterval(g2.tick); } catch (e) {}
+                                if (cur === g2) cur = null;
+                                if (++fails >= 3) OFF = true;
+                                note("облако недоступно — резерв: прямая связь");
+                                cb(null);
+                            });
+                            setTimeout(function () {
+                                if (!done) {
+                                    done = true; delete g2.pend[rid];
+                                    try { clearInterval(g2.tick); } catch (e) {}
+                                    if (cur === g2) cur = null;
+                                    note("хост " + code2 + " не ответил (облако)");
+                                    cb({ ok: false, err: "Хост не отвечает. Проверьте, что вкладка создателя партии открыта, а код совпадает" });
+                                }
+                            }, 15000);
+                            });
+                        }
+                        joinFetch();
+                        return;
+                    }
+                    var g3 = cur;
+                    if (!g3 || !g3.sess || !g3.role) { cb({ ok: false, err: "Нет партии" }); return; }
+                    if (pr.op === api.pollOp) {
+                        setTimeout(function () { cb(g3.api.resp(g3.sess)); }, 0);
+                        return;
+                    }
+                    if (g3.role === "w") { runOp(g3, pr.op, pr.kv, "w", "", cb); return; }
+                    sendOp(g3, pr.op, pr.kv, cb, 9000);
+                }
+                return { req: req, stop: stop };
+            }
+
+            window.NT = {
+                channel: channel, rnd5: rnd5, note: note,
+                off: function () { return OFF; }
+            };
+            return window.NT;
+        })();
+        /*NTCORE-END*/
         /* ==================================================
            ШАХМАТЫ
            ================================================== */
@@ -1629,30 +1946,22 @@
                 return chessResp(sess);
             }
         });
-        function netReq(params, cb) {
+        /*NTCHESS-START*/
+        var NTchess = NT.channel({
+            tag: "шахматы", topicPrefix: "mgs-chess-",
+            createOp: "create", joinOp: "join", pollOp: "poll", chatOp: "netchat",
+            handle: function (s, op, kv, role) { return PNchess.handle(s, op, kv, role); },
+            resp: chessResp, parse: parseNetState,
+            newSession: function (s) { s.st = startState(); },
+            lf: "lastFrom", lt: "lastTo"
+        });
+        /*NTCHESS-END*/
+
+                function netReq(params, cb) {
             var done = false;
             function once(d) { if (!done && d) { done = true; if (cb) cb(d); } }
             function p2p() { try { PNchess.req(params, function (d) { if (d) once(d); }); } catch (e) { once(null); } }
-            if (PN.serverDead) { p2p(); return; }
-            try {
-                var x = new XMLHttpRequest();
-                x.open("GET", pageName() + "?op=" + params + "&t=" + (new Date().getTime()), true);
-                x.onreadystatechange = function () {
-                    if (x.readyState !== 4) return;
-                    var d = null;
-                    try { if (x.status === 200) d = JSON.parse(x.responseText); } catch (e2) {}
-                    if (d) { PN.serverOk = true; PN.serverDead = false; once(d); }
-                    else if ((x.status === 0 || x.status === 404) && !PN.serverOk) { PN.serverDead = true; PN.note("Сервер недоступен — прямой канал"); p2p(); }
-                };
-                x.send();
-                setTimeout(function () { if (x.readyState !== 4) { try { x.abort(); } catch (e3) {} } }, 6000);
-            } catch (e) { PN.serverDead = true; p2p(); return; }
-            setTimeout(function () {
-                if (done || PN.serverOk) return;
-                PN.serverDead = true;
-                PN.note("Сервер не отвечает — прямой канал");
-                p2p();
-            }, 6000);
+            NTchess.req(params, function (d) { if (d) once(d); else p2p(); });
         }
         function netStop() {
             if (netTimer) { clearInterval(netTimer); netTimer = null; }
@@ -1787,6 +2096,7 @@
         function setChessMode(m) {
             chessMode = m;
             netStop();
+            try { NTchess.stop(); } catch (e) {}
             netCode = null; netRole = null; chessScored = false;
             document.getElementById("netPanel").style.display = (m === "net") ? "block" : "none";
             document.getElementById("netChatBox").style.display = "none";
@@ -1823,7 +2133,7 @@
         document.getElementById("btnNewGame").onclick = function () {
             chessGen++; chessBusy = false; chessOver = false; chessSel = null; chessLastMove = null; chessScored = false;
             if (chessMode === "net") {
-                netStop(); netCode = null; netRole = null;
+                netStop(); netCode = null; netRole = null; try { NTchess.stop(); } catch (e) {}
                 netInfoEl.textContent = "";
                 chessHist = [startState()]; chessRender();
                 statusEl.textContent = "Создайте партию или введите код соперника";
@@ -4206,30 +4516,22 @@ function showExpenseSummary() {
                     return bgResp(sess);
                 }
             });
-            function nardReq(params, cb) {
+                /*NTBG-START*/
+                var NTbg = NT.channel({
+                    tag: "нарды", topicPrefix: "mgs-bg-",
+                    createOp: "bgcreate", joinOp: "bgjoin", pollOp: "bgpoll", chatOp: "bgchat",
+                    handle: function (s, op, kv, role) { return PNbg.handle(s, op, kv, role); },
+                    resp: bgResp, parse: parseNet,
+                    newSession: function (s) { s.st = startState(); },
+                    lf: "lastfrom", lt: "lastto"
+                });
+                /*NTBG-END*/
+
+                        function nardReq(params, cb) {
                 var done = false;
                 function once(d) { if (!done && d) { done = true; if (cb) cb(d); } }
                 function p2p() { try { PNbg.req(params, function (d) { if (d) once(d); }); } catch (e) { once(null); } }
-                if (PN.serverDead) { p2p(); return; }
-                try {
-                    var x = new XMLHttpRequest();
-                    x.open("GET", pageFile + "?op=" + params + "&ptok=" + encodeURIComponent(nardPtok) + "&t=" + (new Date().getTime()), true);
-                    x.onreadystatechange = function () {
-                        if (x.readyState !== 4) return;
-                        var d = null;
-                        try { if (x.status === 200) d = JSON.parse(x.responseText); } catch (e2) {}
-                        if (d) { PN.serverOk = true; PN.serverDead = false; once(d); }
-                        else if ((x.status === 0 || x.status === 404) && !PN.serverOk) { PN.serverDead = true; PN.note("Сервер недоступен — прямой канал"); p2p(); }
-                    };
-                    x.send();
-                    setTimeout(function () { if (x.readyState !== 4) { try { x.abort(); } catch (e3) {} } }, 6000);
-                } catch (e) { PN.serverDead = true; p2p(); return; }
-                setTimeout(function () {
-                    if (done || PN.serverOk) return;
-                    PN.serverDead = true;
-                    PN.note("Сервер не отвечает — прямой канал");
-                    p2p();
-                }, 6000);
+                NTbg.req(params, function (d) { if (d) once(d); else p2p(); });
             }
             function parseNet(d) {
                 return {
@@ -4313,6 +4615,7 @@ function showExpenseSummary() {
                 if (bgTimer) { clearInterval(bgTimer); bgTimer = null; }
                 if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
                 bgCode = null; bgRole = null; bgCount = -1; bgSeen = 0;
+                try { NTbg.stop(); } catch (e) {}
                 if (netChatLog) netChatLog.innerHTML = "";
                 NardMusicStop();
                 netPanel.style.display = (m === "net") ? "block" : "none";
