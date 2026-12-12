@@ -397,7 +397,7 @@
 
         <script type="text/javascript">
     /* ============================================================
-       PeerNet v7.3 — резерв: прямая связь; основной канал шахмат/нард/чата — NT (ntfy.sh) (Trystero).
+       PeerNet v7.4 — резерв: прямая связь; основной канал шахмат/нард/чата/личных — NT (ntfy.sh) (Trystero).
        Сигналинг: Nostr-релеи -> MQTT-брокеры -> BitTorrent-трекеры.
        Добавлен TURN для сложных NAT и диагностическая панель
        (правый нижний угол; клик — свернуть/развернуть).
@@ -750,7 +750,7 @@
             }
             if (op === "mediaup") {
                 var tok = "m" + Math.random().toString(36).slice(2, 10);
-                hub.photos[tok] = { dataUrl: req.dataUrl || kv.dataUrl || "", exp: Math.floor(Date.now() / 1000) + 30 };
+                hub.photos[tok] = { dataUrl: req.dataUrl || kv.dataUrl || "", exp: Math.floor(Date.now() / 1000) + 2592000 };
                 return { ok: true, tok: tok };
             }
             if (op === "chatpoll") {
@@ -847,23 +847,27 @@
             });
         };
         PN.mediaUp = function (dataUrl, cb) {
-            if (window.NTCHAT && !window.NTCHAT.off()) {
+            var ntTries = 0;
+            function tryNT() {
                 try {
                     window.NTCHAT.req("mediaup&data=" + encodeURIComponent(dataUrl), function (d) {
                         if (d && d.ok && d.tok) { PN.photos[d.tok] = dataUrl; cb(null, d.tok); return; }
-                        PN.mediaUpP2P(dataUrl, cb);
+                        if (++ntTries < 3) { setTimeout(tryNT, 2000); return; }
+                        cb("Не удалось загрузить фото");
                     });
                     return;
                 } catch (e) {}
+                cb("Не удалось загрузить фото");
             }
-            PN.mediaUpP2P(dataUrl, cb);
+            if (window.NTCHAT && !window.NTCHAT.off()) { tryNT(); return; }
+            cb("Не удалось загрузить фото");
         };
         PN.mediaUpP2P = function (dataUrl, cb) {
             PN.hubEnsure(function (hs) {
                 if (!hs || !hs.elected) { cb("Чат недоступен"); return; }
                 if (hs.isHub) {
                     var tok = "m" + Math.random().toString(36).slice(2, 10);
-                    hs.photos[tok] = { dataUrl: dataUrl, exp: Math.floor(Date.now() / 1000) + 30 };
+                    hs.photos[tok] = { dataUrl: dataUrl, exp: Math.floor(Date.now() / 1000) + 2592000 };
                     PN.photos[tok] = dataUrl;
                     cb(null, tok);
                 } else {
@@ -883,103 +887,16 @@
                 var arr = phStr.split(";");
                 for (var i = 0; i < arr.length; i++) alive[arr[i].split(":")[0]] = 1;
             }
-            for (var t in PN.photos) if (!alive[t]) delete PN.photos[t];
+            for (var t in PN.photos) if (!alive[t] && String(t).indexOf("http") !== 0) delete PN.photos[t];
         };
 
         /* --- личные сообщения: комната на двоих --- */
         var pmSess = null;
-        PN.pmReq = function (op, cb) {
-            PN.ensure(function (fail) {
-                if (fail) { cb({ ok: false, err: PN.errDetail || "Не удалось загрузить сетевую библиотеку" }); return; }
-                var pr = parseParams(op);
-                if (pr.op === "pmcreate") {
-                    if (pmSess) PN.pmClose();
-                    var code = code5();
-                    var s = makeRoom("egpm-" + code, "PM");
-                    s.isHost = true; s.code = code; s.guestPid = null;
-                    s.msgs = []; s.mid = 0;
-                    s.cmdHandler = function (data, pid) {
-                        var d = data.d || {};
-                        if (d.op === "pmjoin") {
-                            if (s.guestPid && s.guestPid !== pid) return { ok: false, err: "Диалог занят" };
-                            s.guestPid = pid;
-                            return { ok: true, code: s.code, hist: s.msgs.slice() };
-                        }
-                        if (d.op === "pmmsg") {
-                            s.mid++;
-                            var line = s.mid + "|" + PN.hhmm(new Date()) + "|" + PN.escPipe((d.kv && d.kv.name) || "") + "|" + PN.escPipe((d.kv && d.kv.text) || "").slice(0, 500);
-                            s.msgs.push(line);
-                            PN.pmQueue.push(line);
-                            if (PN.pmFlush) PN.pmFlush();
-                            try { var p2 = s.sendPush({ push: "pm", line: line }, pid); if (p2 && p2.catch) p2.catch(function () {}); } catch (e2) {}
-                            return { ok: true };
-                        }
-                        return { ok: false };
-                    };
-                    s.onLeave = function (pid) {
-                        if (pid === s.guestPid && PN.pmOnLeave) PN.pmOnLeave();
-                    };
-                    pmSess = s;
-                    cb({ ok: true, code: code, role: "a" });
-                } else if (pr.op === "pmjoin") {
-                    if (pmSess) PN.pmClose();
-                    var code2 = pr.kv.code || "";
-                    var s2 = makeRoom("egpm-" + code2, "PM");
-                    s2.isHost = false; s2.hostPid = null; s2.msgs = [];
-                    var ok2 = false;
-                    var tm2 = setTimeout(function () {
-                        if (!ok2) { ok2 = true; s2.close(); PN.note("диалог не найден за 12 с"); cb({ ok: false, err: "Диалог не найден" }); }
-                    }, 12000);
-                    s2.onJoin = function (pid) {
-                        if (ok2) return;
-                        s2.hostPid = pid;
-                        s2.cmdTo(pid, { op: "pmjoin", kv: { name: pr.kv.name || "" } }, function (d) {
-                            if (ok2) return;
-                            ok2 = true; clearTimeout(tm2);
-                            if (d && d.ok) {
-                                var h = d.hist || [];
-                                for (var i2 = 0; i2 < h.length; i2++) PN.pmQueue.push(h[i2]);
-                                if (PN.pmFlush) PN.pmFlush();
-                            } else { s2.close(); d = { ok: false, err: "Диалог не найден" }; }
-                            cb(d);
-                        }, 9000);
-                    };
-                    s2.onLeave = function (pid) {
-                        if (pid === s2.hostPid && PN.pmOnLeave) PN.pmOnLeave();
-                    };
-                    pmSess = s2;
-                } else if (pr.op === "pmsend") {
-                    if (!pmSess) { cb({ ok: false, err: "нет соединения" }); return; }
-                    if (pmSess.isHost) {
-                        if (!pmSess.guestPid) { cb({ ok: false, err: "нет соединения" }); return; }
-                        pmSess.mid++;
-                        var line2 = pmSess.mid + "|" + PN.hhmm(new Date()) + "|" + PN.escPipe(pr.kv.name || "") + "|" + PN.escPipe(pr.kv.text || "").slice(0, 500);
-                        pmSess.msgs.push(line2);
-                        PN.pmQueue.push(line2);
-                        if (PN.pmFlush) PN.pmFlush();
-                        try { var p3 = pmSess.sendPush({ push: "pm", line: line2 }, pmSess.guestPid); if (p3 && p3.catch) p3.catch(function () {}); } catch (e3) {}
-                        cb({ ok: true });
-                    } else {
-                        if (!pmSess.hostPid) { cb({ ok: false, err: "нет соединения" }); return; }
-                        pmSess.cmdTo(pmSess.hostPid, { op: "pmmsg", kv: { name: pr.kv.name || "", text: pr.kv.text || "" } }, function (d) {
-                            if (!d) cb({ ok: false, err: "нет соединения" });
-                            else cb(d);
-                        });
-                    }
-                } else if (pr.op === "pmpoll") {
-                    if (!pmSess) { cb(null); return; }
-                    cb({ ok: true, m: PN.pmQueue.splice(0) });
-                } else if (pr.op === "pmclose") {
-                    PN.pmClose();
-                    cb({ ok: true });
-                } else cb({ ok: false });
-            });
-        };
+                PN.pmReq = function (op, cb) {
+            try { window.NTPM.req(op, cb); } catch (e) { cb({ ok: false, err: "Личные сообщения недоступны" }); }
+        };;
         PN.pmClose = function () {
-            if (pmSess) {
-                pmSess.close();
-                pmSess = null;
-            }
+            try { window.NTPM.close(); } catch (e) {}
             PN.pmQueue = [];
         };
 
@@ -989,7 +906,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.3 · шахматы/нарды/чат: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1430,7 +1347,7 @@
         /*NTCORE-END*/
 
 /*NTCHAT-START*/
-        /* ---------- NT v7.3 — облачный общий чат (ntfy.sh): без хаба, широковещательно; фото — вложением ---------- */
+        /* ---------- NT v7.3.6 — облачный общий чат (ntfy.sh): без хаба, широковещательно; фото — только вложением (облако), без прямого запасного пути; счётчик и автоудаление фото убраны; NT-опрос не чистит память фото; v7.4: личные сообщения — отдельный облачный модуль NTPM ---------- */
         function makeNTChat() {
             var BASE = "https://ntfy.sh";
             var TOPIC = "mgs-chat-v2";
@@ -1740,8 +1657,8 @@
                     for (var l3 in likes) lStr += (lStr ? ";" : "") + l3 + ":" + likes[l3];
                     for (var l4 in mine) if (mine[l4] && mine[l4][cid]) mineStr += (mineStr ? "," : "") + l4;
                     var phd = {}, i3;
-                    for (i3 = 0; i3 < m.length; i3++) {
-                        var ph7 = String(m[i3]).split("|")[7];
+                    for (i3 = 0; i3 < msgs.length; i3++) {
+                        var ph7 = String(msgs[i3]).split("|")[7];
                         if (ph7 && ph7.indexOf("http") === 0) phd[ph7] = ph7;
                     }
                     cb({ ok: true, sid: cid, ph: "", l: lStr, mine: mineStr, m: m, phd: phd });
@@ -1774,6 +1691,262 @@
         var NTchat = makeNTChat();
         window.NTCHAT = NTchat;
 /*NTCHAT-END*/
+
+        /*NTPM-START*/
+        /* ---------- NTPM v7.4 — облачные личные сообщения (ntfy.sh): без хаба, отдельный топик на диалог; история — в кэше облака 12 ч; работает без открытой вкладки «хоста» ---------- */
+        function makePMChat() {
+            var BASE = "https://ntfy.sh";
+            var TOPIC = "";
+            var cid = "p" + Math.random().toString(36).slice(2, 10);
+            var seq = 0, since = 0, queue = [], seen = {};
+            var ready = false, booting = false, bootQ = [], bootFailAt = 0;
+            var stream = null, streamTO = null, streamPos = 0;
+            var resvTimer = null, OFF = false;
+
+            function note(m) { try { PN.note("личные: " + m); } catch (e) {} }
+            function hhmm(d) { return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+            function escPipe(s) { return String(s == null ? "" : s).split("|").join("\u01C0"); }
+            function gen5() {
+                var A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", s = "", i;
+                for (i = 0; i < 5; i++) s += A.charAt(Math.floor(Math.random() * A.length));
+                return s;
+            }
+            function parseQ(str) {
+                var parts = String(str || "").split("&"), op = parts.shift(), kv = {}, i, p;
+                for (i = 0; i < parts.length; i++) { p = parts[i].split("="); kv[p[0]] = p.length > 1 ? decodeURIComponent(p.slice(1).join("=")) : ""; }
+                return { op: op, kv: kv };
+            }
+
+            function onEv(o) {
+                if (!o || o.cid === cid) return;
+                if (o.ev === "send" && o.line) {
+                    var idNew = String(o.line).split("|")[0];
+                    for (var i = 0; i < queue.length; i++) if (String(queue[i]).split("|")[0] === idNew) return;
+                    queue.push(String(o.line));
+                    if (PN.pmFlush) { try { PN.pmFlush(); } catch (e) {} }
+                }
+            }
+            function onEvs(evs) {
+                for (var i = 0; i < evs.length; i++) {
+                    var e = evs[i];
+                    if (!e || !e.id || seen[e.id]) continue;
+                    seen[e.id] = 1;
+                    if (typeof e.time === "number" && e.time > since) since = e.time;
+                    var o = null;
+                    try { o = JSON.parse(e.message || ""); } catch (er) { o = null; }
+                    if (o && o.t === "pm") onEv(o);
+                }
+            }
+
+            function cacheGet(sinceVal, timeout, cb) {
+                var settled = false, to = null;
+                function fin(res) { if (settled) return; settled = true; if (to) clearTimeout(to); cb(res); }
+                try {
+                    var x = new XMLHttpRequest();
+                    x.open("GET", BASE + "/" + TOPIC + "/json?poll=1&since=" + sinceVal + "&q=" + (new Date().getTime()), true);
+                    x.onreadystatechange = function () {
+                        if (x.readyState !== 4) return;
+                        if (x.status === 200) {
+                            var txt = String(x.responseText || ""), out = [], ls = txt.split("\n"), i, e;
+                            for (i = 0; i < ls.length; i++) {
+                                if (!ls[i]) continue;
+                                try { e = JSON.parse(ls[i]); } catch (e2) { continue; }
+                                if (e && e.event === "message") out.push(e);
+                            }
+                            fin(out);
+                        } else fin(null);
+                    };
+                    x.send();
+                    to = setTimeout(function () { fin(null); }, timeout);
+                } catch (e) { fin(null); }
+            }
+
+            function openStream() {
+                if (OFF || !TOPIC) return;
+                if (stream) { try { stream.abort(); } catch (e) {} stream = null; }
+                streamPos = 0;
+                try {
+                    var x = new XMLHttpRequest();
+                    stream = x;
+                    x.open("GET", BASE + "/" + TOPIC + "/json?since=" + Math.max(0, since - 8) + "&q=" + (new Date().getTime()), true);
+                    x.onreadystatechange = function () {
+                        if (x.readyState >= 3 && (x.status === 200 || x.status === 0)) {
+                            var txt = x.responseText || "", end = txt.lastIndexOf("\n");
+                            if (end >= streamPos) {
+                                var ls = txt.substring(streamPos, end).split("\n"), i, e, evs = [];
+                                streamPos = end + 1;
+                                for (i = 0; i < ls.length; i++) {
+                                    if (!ls[i]) continue;
+                                    try { e = JSON.parse(ls[i]); } catch (e2) { continue; }
+                                    if (e && e.event === "message") evs.push(e);
+                                }
+                                onEvs(evs);
+                            }
+                        }
+                        if (x.readyState === 4) {
+                            stream = null;
+                            if (!OFF && TOPIC) streamRetry(x.status === 200 ? 1200 : 6000);
+                        }
+                    };
+                    x.send();
+                } catch (e) { stream = null; if (!OFF && TOPIC) streamRetry(6000); }
+            }
+            function streamRetry(delay) {
+                if (streamTO) { try { clearTimeout(streamTO); } catch (e) {} }
+                streamTO = setTimeout(function () { streamTO = null; if (!OFF && TOPIC) openStream(); }, delay);
+            }
+
+            function flushQ(res) {
+                var q = bootQ; bootQ = [];
+                for (var i = 0; i < q.length; i++) {
+                    if (res === null) { try { q[i].cb(null); } catch (e) {} continue; }
+                    try { handle(q[i].params, q[i].cb); } catch (e) { try { q[i].cb(null); } catch (e2) {} }
+                }
+            }
+            function boot() {
+                if (ready || booting || OFF || !TOPIC) return;
+                booting = true;
+                cacheGet(0, 12000, function (evs) {
+                    booting = false;
+                    if (evs === null) {
+                        bootFailAt = new Date().getTime();
+                        note("облако недоступно");
+                        flushQ(null);
+                        return;
+                    }
+                    ready = true;
+                    onEvs(evs);
+                    openStream();
+                    if (!resvTimer) resvTimer = setInterval(function () {
+                        if (OFF || !TOPIC) { clearInterval(resvTimer); resvTimer = null; return; }
+                        cacheGet(Math.max(0, since - 4), 9000, function (evs2) { if (evs2) onEvs(evs2); });
+                    }, 10000);
+                    flushQ();
+                });
+            }
+
+            function publishEv(o, cb) {
+                var body;
+                try { body = JSON.stringify(o); } catch (e) { cb(false); return; }
+                if (body.length > 3600) { note("сообщение слишком большое для облака"); cb(false); return; }
+                var settled = false, myTO = null;
+                function fin(res) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; } cb(res); }
+                function attempt(again) {
+                    try {
+                        var x = new XMLHttpRequest();
+                        x.open("POST", BASE + "/" + TOPIC, true);
+                        x.onreadystatechange = function () {
+                            if (x.readyState !== 4 || settled) return;
+                            if (x.status === 200) { fin(true); return; }
+                            if (again && (x.status === 429 || x.status === 0)) {
+                                var ra = 0;
+                                try { ra = parseInt(x.getResponseHeader("Retry-After"), 10) || 0; } catch (e1) {}
+                                note("облако просит подождать — повтор публикации");
+                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000));
+                                return;
+                            }
+                            fin(false);
+                        };
+                        x.send(body);
+                        if (myTO) { try { clearTimeout(myTO); } catch (e3) {} }
+                        myTO = setTimeout(function () { fin(false); }, 12000);
+                    } catch (e) { fin(false); }
+                }
+                attempt(true);
+            }
+
+            function stopInner() {
+                OFF = true;
+                if (streamTO) { try { clearTimeout(streamTO); } catch (e) {} streamTO = null; }
+                if (stream) { try { stream.abort(); } catch (e) {} stream = null; }
+                if (resvTimer) { clearInterval(resvTimer); resvTimer = null; }
+            }
+            function reset(topic2) {
+                stopInner();
+                OFF = false;
+                TOPIC = String(topic2 || "");
+                seq = 0; since = 0; queue = []; seen = {};
+                ready = false; booting = false; bootQ = []; bootFailAt = 0;
+                stream = null; streamTO = null; streamPos = 0;
+                resvTimer = null;
+            }
+            function close() { stopInner(); TOPIC = ""; queue = []; ready = false; booting = false; }
+
+            function handle(params, cb) {
+                if (OFF || !TOPIC) { cb(null); return; }
+                var pr = parseQ(params);
+                var op = pr.op, kv = pr.kv;
+                if (op === "pmpoll") {
+                    cb({ ok: true, m: queue.splice(0) });
+                    return;
+                }
+                if (op === "pmsend") {
+                    var name = escPipe(kv.name || "").slice(0, 50);
+                    var txt = escPipe(kv.text || "").slice(0, 500);
+                    if (!txt) { cb({ ok: false, err: "Пустое сообщение" }); return; }
+                    seq = (seq + 1) % 100;
+                    var id = (new Date().getTime()) * 100 + seq;
+                    var line = id + "|" + hhmm(new Date()) + "|" + name + "|" + txt;
+                    queue.push(line);
+                    if (PN.pmFlush) { try { PN.pmFlush(); } catch (e) {} }
+                    publishEv({ t: "pm", ev: "send", id: id, cid: cid, line: line }, function (ok) {
+                        cb(ok ? { ok: true } : { ok: false, err: "Не удалось отправить" });
+                    });
+                    return;
+                }
+                cb(null);
+            }
+
+            return {
+                req: function (params, cb) {
+                    if (OFF) { cb(null); return; }
+                    var pr;
+                    try { pr = parseQ(params); } catch (e) { cb(null); return; }
+                    if (pr.op === "pmcreate") {
+                        close();
+                        var code = gen5();
+                        reset("mgs-pm-" + code);
+                        boot();
+                        cb({ ok: true, code: code, role: "a" });
+                        return;
+                    }
+                    if (pr.op === "pmjoin") {
+                        close();
+                        var code2 = String(pr.kv.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+                        if (!code2 || code2.length < 4) { cb({ ok: false, err: "Введите ключ диалога" }); return; }
+                        reset("mgs-pm-" + code2);
+                        booting = true;
+                        cacheGet(0, 12000, function (evs) {
+                            booting = false;
+                            if (evs === null) { bootFailAt = new Date().getTime(); note("облако недоступно"); cb({ ok: false, err: "Не удалось подключиться" }); return; }
+                            ready = true;
+                            onEvs(evs);
+                            openStream();
+                            if (!resvTimer) resvTimer = setInterval(function () {
+                                if (OFF || !TOPIC) { clearInterval(resvTimer); resvTimer = null; return; }
+                                cacheGet(Math.max(0, since - 4), 9000, function (evs2) { if (evs2) onEvs(evs2); });
+                            }, 10000);
+                            cb({ ok: true, code: code2, role: "b" });
+                        });
+                        return;
+                    }
+                    if (!TOPIC) { cb(null); return; }
+                    if (booting) { bootQ.push({ params: params, cb: cb }); return; }
+                    if (!ready) {
+                        if (bootFailAt && (new Date().getTime()) - bootFailAt < 15000) { cb(null); return; }
+                        boot();
+                        bootQ.push({ params: params, cb: cb });
+                        return;
+                    }
+                    try { handle(params, cb); } catch (e) { cb(null); }
+                },
+                off: function () { return OFF || !TOPIC; },
+                close: function () { close(); }
+            };
+        }
+        var PMchat = makePMChat();
+        window.NTPM = PMchat;
+        /*NTPM-END*/
         /* ==================================================
            ШАХМАТЫ
            ================================================== */
@@ -5451,7 +5624,7 @@ window.__selectGame = function (id) {
             }
 
             var hasPh = ph && ph.length > 0;
-            var phGone = hasPh && !phMap[ph];
+            var phGone = hasPh && !phMap[ph] && String(ph).indexOf("http") !== 0 && !(window.PN && window.PN.photos && window.PN.photos[ph]);
             if (del || phGone) {
                 var body = document.createElement("div");
                 body.className = "chat-text chat-text-del";
@@ -5468,7 +5641,7 @@ window.__selectGame = function (id) {
                     var pim = document.createElement("img");
                     pim.className = "chat-photo";
                     pim.alt = "фото";
-                    pim.src = window.PN.photos[ph] || "";
+                    pim.src = window.PN.photos[ph] || (String(ph).indexOf("http") === 0 ? ph : "");
                     pim.onclick = (function (u) { return function () { openLightbox(u); }; })(pim.src);
                     div.appendChild(pim);
                     var ptimer = document.createElement("div");
@@ -5522,7 +5695,7 @@ window.__selectGame = function (id) {
                 if (d.ok === false) return;
                 if (d.sid) mySid = d.sid;
                 if (typeof d.ph === "string") applyPhMap(d.ph);
-                if (window.PN) { PN.photosPrune(d.ph); PN.photosApply(d.phd || {}); }
+                if (window.PN) { if (d.ph) PN.photosPrune(d.ph); PN.photosApply(d.phd || {}); }
                 applyLikes(d.l, d.mine);
                 renderList(d.m);
                 chatLoaded = true;
@@ -5644,10 +5817,7 @@ window.__selectGame = function (id) {
             }
         }
         function schedulePhTimer(el, tok) {
-            var exp = phMap[tok];
-            if (!exp || exp <= 0) return;
-            el.setAttribute("data-exp", String((new Date().getTime()) + exp * 1000));
-            updatePhTimerText(el);
+            return; /* счётчик и автоудаление фото по таймеру убраны */
         }
         function updatePhTimerText(el) {
             var exp = parseInt(el.getAttribute("data-exp"), 10) || 0;
@@ -5665,7 +5835,10 @@ window.__selectGame = function (id) {
                 }
                 return;
             }
-            el.textContent = "\u23f3 удалится через " + left + " с";
+            var tleft = left + " с";
+            if (left >= 3600) tleft = Math.floor(left / 3600) + " ч " + Math.floor((left % 3600) / 60) + " мин";
+            else if (left >= 120) tleft = Math.floor(left / 60) + " мин";
+            el.textContent = "\u23f3 удалится через " + tleft;
         }
         function updatePhTimers() {
             var list = document.getElementsByClassName("chat-ph-timer");
