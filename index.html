@@ -968,7 +968,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7 · шахматы/нарды: облачный канал ntfy" + (window.NT && window.NT.off() ? " недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.1 · шахматы/нарды: облачный канал ntfy" + (window.NT && window.NT.off() ? " недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1015,7 +1015,7 @@
         "use strict";
 
         /*NTCORE-START*/
-        /* ---------- NT v7 — облачный канал сетевых игр (ntfy.sh) ----------
+        /* ---------- NT v7.1 — облачный канал сетевых игр (ntfy.sh) ----------
            Основной канал сетевых шахмат и нард: игроки общаются через pub/sub
            ntfy.sh — без своего сервера, регистраций и настроек; работает с
            любого адреса (GitHub Pages, HTTP или HTTPS). Хост (создатель)
@@ -1025,7 +1025,7 @@
             "use strict";
             var BASE = "https://ntfy.sh";
             var MAXMSG = 3200;
-            var BEACON = 25000;
+            var BEACON = 300000, RESV = 15000;
             var fails = 0, OFF = false;
 
             function rnd5() {
@@ -1063,15 +1063,33 @@
                 var body;
                 try { body = JSON.stringify(obj); } catch (e) { if (fail) fail(); return; }
                 if (body.length > MAXMSG + 120) { note("сообщение не влезло в канал"); if (fail) fail(); return; }
-                var settled = false;
-                function fin(res) { if (settled) return; settled = true; if (res && ok) ok(); if (!res && fail) fail(); }
-                try {
-                    var x = new XMLHttpRequest();
-                    x.open("POST", BASE + "/" + g.topic, true);
-                    x.onreadystatechange = function () { if (x.readyState !== 4) return; fin(x.status === 200); };
-                    x.send(body);
-                    setTimeout(function () { fin(false); }, 9000);
-                } catch (e) { fin(false); }
+                var settled = false, myTO = null;
+                function fin(res) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e) {} } if (res && ok) ok(); if (!res && fail) fail(); }
+                function attempt(again) {
+                    try {
+                        var x = new XMLHttpRequest();
+                        x.open("POST", BASE + "/" + g.topic, true);
+                        x.onreadystatechange = function () {
+                            if (x.readyState !== 4 || settled) return;
+                            if (x.status === 200) { fin(true); return; }
+                            if (again && (x.status === 429 || x.status === 0)) {
+                                var txt = "", ra = 0;
+                                try { txt = String(x.responseText || ""); } catch (e1) {}
+                                try { ra = parseInt(x.getResponseHeader("Retry-After"), 10) || 0; } catch (e) {}
+                                if (txt.indexOf("42905") >= 0 || txt.indexOf("daily") >= 0) note("дневной лимит облачного канала — включается резерв: прямая связь");
+                                else note("облако просит подождать — повтор публикации");
+                                if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; }
+                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000));
+                                return;
+                            }
+                            fin(false);
+                        };
+                        x.send(body);
+                        if (myTO) { try { clearTimeout(myTO); } catch (e) {} }
+                        myTO = setTimeout(function () { fin(false); }, 12000);
+                    } catch (e) { fin(false); }
+                }
+                attempt(true);
             }
 
             function fetchNew(g, sinceAll, cb) {
@@ -1104,6 +1122,66 @@
                     x.send();
                     setTimeout(function () { fin(null); }, 9000);
                 } catch (e) { fin(null); }
+            }
+
+            function processEvs(g, evs) {
+                if (!g.live) return;
+                var i, e, m, f;
+                for (i = 0; i < evs.length; i++) {
+                    e = evs[i];
+                    if (!markDone(g, e.id)) continue;
+                    if (typeof e.time === "number" && e.time > (g.since || 0)) g.since = e.time;
+                    m = null;
+                    try { m = JSON.parse(e.message || ""); } catch (er) { m = null; }
+                    if (!m || (m.t !== "op" && m.t !== "resp")) continue;
+                    if (m.from === g.cid) continue;
+                    if (m.t === "op" && g.role === "w") hostHandle(g, m);
+                    else if (m.t === "resp") {
+                        applyResp(g, m.d);
+                        if (m.rid && g.pend[m.rid]) { f = g.pend[m.rid]; delete g.pend[m.rid]; try { f(m.d); } catch (e2) {} }
+                    }
+                }
+            }
+
+            function streamRetry(g, delay) {
+                if (g.streamTO) { try { clearTimeout(g.streamTO); } catch (e) {} }
+                g.streamTO = setTimeout(function () {
+                    g.streamTO = null;
+                    if (g.live) streamOpen(g);
+                }, delay);
+            }
+
+            function streamOpen(g) {
+                if (g.stream) { try { g.stream.abort(); } catch (e) {} g.stream = null; }
+                var pos = 0, first = true;
+                try {
+                    var x = new XMLHttpRequest();
+                    g.stream = x;
+                    x.open("GET", BASE + "/" + g.topic + "/json?since=" + Math.max(0, (g.since || 0) - 8) + "&q=" + (new Date().getTime()), true);
+                    x.onreadystatechange = function () {
+                        if (x.readyState >= 3 && (x.status === 200 || x.status === 0)) {
+                            var txt = x.responseText || "", end = txt.lastIndexOf("\n");
+                            if (end >= pos) {
+                                var ls = txt.substring(pos, end).split("\n"), i, e, evs = [];
+                                pos = end + 1;
+                                for (i = 0; i < ls.length; i++) {
+                                    if (!ls[i]) continue;
+                                    try { e = JSON.parse(ls[i]); } catch (e2) { continue; }
+                                    if (e && e.event === "message" && e.id) {
+                                        evs.push(e);
+                                        if (first) { first = false; note("облачный поток подключён"); }
+                                    }
+                                }
+                                processEvs(g, evs);
+                            }
+                        }
+                        if (x.readyState === 4) {
+                            g.stream = null;
+                            if (g.live) streamRetry(g, x.status === 200 ? 1200 : 6000);
+                        }
+                    };
+                    x.send();
+                } catch (e) { g.stream = null; if (g.live) streamRetry(g, 6000); }
             }
 
             function applyResp(g, d) {
@@ -1187,26 +1265,13 @@
             }
 
             function tick(g) {
+                if (!g.live) return;
                 var wait = false, k;
                 for (k in g.pend) { wait = true; break; }
                 if (g.role !== "w" && document.hidden && !wait) return;
                 fetchNew(g, false, function (evs) {
                     if (evs === null) { note("облачный канал не отвечает (опрос)"); return; }
-                    var i, e, m, f;
-                    for (i = 0; i < evs.length; i++) {
-                        e = evs[i];
-                        if (!markDone(g, e.id)) continue;
-                        if (typeof e.time === "number" && e.time > (g.since || 0)) g.since = e.time;
-                        m = null;
-                        try { m = JSON.parse(e.message || ""); } catch (er) { m = null; }
-                        if (!m || (m.t !== "op" && m.t !== "resp")) continue;
-                        if (m.from === g.cid) continue;
-                        if (m.t === "op" && g.role === "w") hostHandle(g, m);
-                        else if (m.t === "resp") {
-                            applyResp(g, m.d);
-                            if (m.rid && g.pend[m.rid]) { f = g.pend[m.rid]; delete g.pend[m.rid]; try { f(m.d); } catch (e2) {} }
-                        }
-                    }
+                    processEvs(g, evs);
                     if (g.role === "w" && g.sess && (Date.now() - g.lastPub > BEACON)) {
                         g.lastPub = Date.now();
                         publish(g, mkResp(g, "", g.api.resp(g.sess)));
@@ -1222,10 +1287,18 @@
                 return s;
             }
 
+            function closeG(g) {
+                if (!g) return;
+                g.live = false;
+                try { clearInterval(g.tick); } catch (e) {}
+                if (g.streamTO) { try { clearTimeout(g.streamTO); } catch (e) {} g.streamTO = null; }
+                if (g.stream) { try { g.stream.abort(); } catch (e) {} g.stream = null; }
+            }
+
             function channel(api) {
                 var cur = null;
                 function stop() {
-                    if (cur) { try { clearInterval(cur.tick); } catch (e) {} cur = null; }
+                    if (cur) { closeG(cur); cur = null; }
                 }
                 function req(params, cb) {
                     if (OFF) { cb(null); return; }
@@ -1238,7 +1311,9 @@
                         cur = g;
                         publish(g, mkResp(g, "c0", api.resp(g.sess)), function () {
                             g.lastPub = Date.now();
-                            g.tick = setInterval(function () { tick(g); }, 1100);
+                            g.live = true;
+                            streamOpen(g);
+                            g.tick = setInterval(function () { tick(g); }, RESV);
                             note("создана партия " + code + " (облачный канал)");
                             var d = api.resp(g.sess); d.role = "w"; cb(d);
                         }, function () {
@@ -1278,20 +1353,22 @@
                             stop();
                             g2.role = "b"; g2.sess = initSess(api, code2, false);
                             applyResp(g2, best.d);
-                            g2.tick = setInterval(function () { tick(g2); }, 1100);
+                            g2.live = true;
+                            streamOpen(g2);
+                            g2.tick = setInterval(function () { tick(g2); }, RESV);
                             cur = g2;
                             var rid = g2.cid + "-j" + (++g2.ridN), done = false;
                             g2.pend[rid] = function (dd) {
                                 if (done) return; done = true;
                                 if (!dd || dd.ok === false) {
-                                    try { clearInterval(g2.tick); } catch (e) {}
+                                    closeG(g2);
                                     if (cur === g2) cur = null;
                                 }
                                 cb(dd);
                             };
                             publish(g2, { t: "op", rid: rid, op: api.joinOp, kv: { code: code2 }, role: "b", from: g2.cid }, null, function () {
                                 if (done) return; done = true; delete g2.pend[rid];
-                                try { clearInterval(g2.tick); } catch (e) {}
+                                closeG(g2);
                                 if (cur === g2) cur = null;
                                 if (++fails >= 3) OFF = true;
                                 note("облако недоступно — резерв: прямая связь");
@@ -1300,7 +1377,7 @@
                             setTimeout(function () {
                                 if (!done) {
                                     done = true; delete g2.pend[rid];
-                                    try { clearInterval(g2.tick); } catch (e) {}
+                                    closeG(g2);
                                     if (cur === g2) cur = null;
                                     note("хост " + code2 + " не ответил (облако)");
                                     cb({ ok: false, err: "Хост не отвечает. Проверьте, что вкладка создателя партии открыта, а код совпадает" });
