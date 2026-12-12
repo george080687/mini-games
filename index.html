@@ -397,7 +397,7 @@
 
         <script type="text/javascript">
     /* ============================================================
-       PeerNet v7.3 — резерв: прямая связь; основной канал шахмат/нард/чата — NT (ntfy.sh) (Trystero).
+       PeerNet v7.3.1 — резерв: прямая связь; основной канал шахмат/нард/чата — NT (ntfy.sh) (Trystero).
        Сигналинг: Nostr-релеи -> MQTT-брокеры -> BitTorrent-трекеры.
        Добавлен TURN для сложных NAT и диагностическая панель
        (правый нижний угол; клик — свернуть/развернуть).
@@ -883,7 +883,7 @@
                 var arr = phStr.split(";");
                 for (var i = 0; i < arr.length; i++) alive[arr[i].split(":")[0]] = 1;
             }
-            for (var t in PN.photos) if (!alive[t]) delete PN.photos[t];
+            for (var t in PN.photos) if (!alive[t] && String(t).indexOf("http") !== 0) delete PN.photos[t];
         };
 
         /* --- личные сообщения: комната на двоих --- */
@@ -989,7 +989,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.3 · шахматы/нарды/чат: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.3.1 · шахматы/нарды/чат: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1430,7 +1430,7 @@
         /*NTCORE-END*/
 
 /*NTCHAT-START*/
-        /* ---------- NT v7.3 — облачный общий чат (ntfy.sh): без хаба, широковещательно; фото — вложением ---------- */
+        /* ---------- NT v7.3.1 — облачный общий чат (ntfy.sh): без хаба, широковещательно; фото — вложением; фото-URL живёт в phd по всей истории ---------- */
         function makeNTChat() {
             var BASE = "https://ntfy.sh";
             var TOPIC = "mgs-chat-v2";
@@ -1740,8 +1740,8 @@
                     for (var l3 in likes) lStr += (lStr ? ";" : "") + l3 + ":" + likes[l3];
                     for (var l4 in mine) if (mine[l4] && mine[l4][cid]) mineStr += (mineStr ? "," : "") + l4;
                     var phd = {}, i3;
-                    for (i3 = 0; i3 < m.length; i3++) {
-                        var ph7 = String(m[i3]).split("|")[7];
+                    for (i3 = 0; i3 < msgs.length; i3++) {
+                        var ph7 = String(msgs[i3]).split("|")[7];
                         if (ph7 && ph7.indexOf("http") === 0) phd[ph7] = ph7;
                     }
                     cb({ ok: true, sid: cid, ph: "", l: lStr, mine: mineStr, m: m, phd: phd });
