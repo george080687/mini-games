@@ -397,7 +397,7 @@
 
         <script type="text/javascript">
     /* ============================================================
-       PeerNet v7.3.1 — резерв: прямая связь; основной канал шахмат/нард/чата — NT (ntfy.sh) (Trystero).
+       PeerNet v7.3.2 — резерв: прямая связь; основной канал шахмат/нард/чата — NT (ntfy.sh) (Trystero).
        Сигналинг: Nostr-релеи -> MQTT-брокеры -> BitTorrent-трекеры.
        Добавлен TURN для сложных NAT и диагностическая панель
        (правый нижний угол; клик — свернуть/развернуть).
@@ -989,7 +989,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.3.1 · шахматы/нарды/чат: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.3.2 · шахматы/нарды/чат: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1430,7 +1430,7 @@
         /*NTCORE-END*/
 
 /*NTCHAT-START*/
-        /* ---------- NT v7.3.1 — облачный общий чат (ntfy.sh): без хаба, широковещательно; фото — вложением; фото-URL живёт в phd по всей истории ---------- */
+        /* ---------- NT v7.3.2 — облачный общий чат (ntfy.sh): без хаба, широковещательно; фото — вложением, рендер по URL ---------- */
         function makeNTChat() {
             var BASE = "https://ntfy.sh";
             var TOPIC = "mgs-chat-v2";
@@ -5451,7 +5451,7 @@ window.__selectGame = function (id) {
             }
 
             var hasPh = ph && ph.length > 0;
-            var phGone = hasPh && !phMap[ph];
+            var phGone = hasPh && !phMap[ph] && String(ph).indexOf("http") !== 0;
             if (del || phGone) {
                 var body = document.createElement("div");
                 body.className = "chat-text chat-text-del";
@@ -5468,7 +5468,7 @@ window.__selectGame = function (id) {
                     var pim = document.createElement("img");
                     pim.className = "chat-photo";
                     pim.alt = "фото";
-                    pim.src = window.PN.photos[ph] || "";
+                    pim.src = window.PN.photos[ph] || (String(ph).indexOf("http") === 0 ? ph : "");
                     pim.onclick = (function (u) { return function () { openLightbox(u); }; })(pim.src);
                     div.appendChild(pim);
                     var ptimer = document.createElement("div");
