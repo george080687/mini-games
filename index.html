@@ -397,7 +397,7 @@
 
         <script type="text/javascript">
     /* ============================================================
-       PeerNet v7 — резерв: прямая связь; основной канал шахмат/нард — NT (ntfy.sh) в игровом блоке (Trystero).
+       PeerNet v7.2 — резерв: прямая связь; основной канал шахмат/нард/чата — NT (ntfy.sh) (Trystero).
        Сигналинг: Nostr-релеи -> MQTT-брокеры -> BitTorrent-трекеры.
        Добавлен TURN для сложных NAT и диагностическая панель
        (правый нижний угол; клик — свернуть/развернуть).
@@ -817,6 +817,15 @@
         };
         PN.hubReq = function (params, cb) { PN.hubReqTry(params, cb, 0); };
         PN.hubReqTry = function (params, cb, n) {
+            var cmd = String(params || "").split("&")[0];
+            var useNT = !!(window.NTCHAT && !window.NTCHAT.off());
+            if (useNT && (cmd === "mediaup" || (cmd === "chatsend" && String(params).indexOf("ph=") >= 0))) useNT = false;
+            if (useNT) {
+                try { window.NTCHAT.req(params, function (d) { if (d) cb(d); else PN.hubReqTryP2P(params, cb, n); }); return; } catch (e) {}
+            }
+            PN.hubReqTryP2P(params, cb, n);
+        };
+        PN.hubReqTryP2P = function (params, cb, n) {
             PN.hubEnsure(function (hs) {
                 if (!hs) { cb(null); return; }
                 if (!hs.elected) {
@@ -968,7 +977,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.1 · шахматы/нарды: облачный канал ntfy" + (window.NT && window.NT.off() ? " недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.2 · шахматы/нарды/чат: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1015,7 +1024,7 @@
         "use strict";
 
         /*NTCORE-START*/
-        /* ---------- NT v7.1 — облачный канал сетевых игр (ntfy.sh) ----------
+        /* ---------- NT v7.2 — облачный канал сетевых игр (ntfy.sh) ----------
            Основной канал сетевых шахмат и нард: игроки общаются через pub/sub
            ntfy.sh — без своего сервера, регистраций и настроек; работает с
            любого адреса (GitHub Pages, HTTP или HTTPS). Хост (создатель)
@@ -1407,6 +1416,296 @@
             return window.NT;
         })();
         /*NTCORE-END*/
+
+/*NTCHAT-START*/
+        /* ---------- NT v7.2 — облачный общий чат (ntfy.sh): без хаба, широковещательно ---------- */
+        function makeNTChat() {
+            var BASE = "https://ntfy.sh";
+            var TOPIC = "mgs-chat-v2";
+            var RESV = 15000;
+            var cid = "c" + Math.random().toString(36).slice(2, 10);
+            var seq = 0, rev = 0, msgs = [], likes = {}, mine = {}, names = {}, seen = {};
+            var ready = false, booting = false, bootQ = [], bootFailAt = 0;
+            var stream = null, streamTO = null, since = 0, fails = 0, OFF = false;
+            var resvTimer = null;
+
+            function note(m) { try { PN.note("чат: " + m); } catch (e) {} }
+            function hhmm(d) { return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+            function escPipe(s) { return String(s == null ? "" : s).split("|").join("\u01C0"); }
+            function flag(f, fl) { return f ? (f.split(",").indexOf(fl) >= 0 ? f : f + "," + fl) : fl; }
+            function parseQ(str) {
+                var parts = String(str || "").split("&"), op = parts.shift(), kv = {}, i, p;
+                for (i = 0; i < parts.length; i++) { p = parts[i].split("="); kv[p[0]] = p.length > 1 ? decodeURIComponent(p.slice(1).join("=")) : ""; }
+                return { op: op, kv: kv };
+            }
+            function prune() {
+                if (msgs.length > 300) msgs = msgs.slice(-300);
+                var keep = {}, i;
+                for (i = 0; i < msgs.length; i++) keep[String(msgs[i].split("|")[0])] = 1;
+                for (var l in likes) if (!keep[l]) { delete likes[l]; delete mine[l]; }
+            }
+
+            function applyEv(o) {
+                if (!o || !o.ev || o.cid === cid) return;
+                if (o.ev === "send") {
+                    if (!o.id || !o.line) return;
+                    for (var i = 0; i < msgs.length; i++) if (String(msgs[i].split("|")[0]) === String(o.id)) return;
+                    var parts = String(o.line).split("|");
+                    if (parts.length < 9) return;
+                    names[o.cid] = parts[3] || "";
+                    msgs.push(String(o.line));
+                    prune(); rev++;
+                } else if (o.ev === "edit" || o.ev === "del") {
+                    for (var j = 0; j < msgs.length; j++) {
+                        var p2 = String(msgs[j]).split("|");
+                        if (String(p2[0]) === String(o.id) && p2[4] === o.cid) {
+                            p2[1] = ++rev;
+                            p2[6] = flag(p2[6], o.ev === "edit" ? "ed" : "del");
+                            if (o.ev === "edit") p2[8] = escPipe(o.text || "").slice(0, 500);
+                            msgs[j] = p2.join("|");
+                            return;
+                        }
+                    }
+                } else if (o.ev === "like") {
+                    var lid = String(o.id), act = o.act;
+                    if (!mine[lid]) mine[lid] = {};
+                    if (act === "on") {
+                        if (!mine[lid][o.cid]) { mine[lid][o.cid] = 1; likes[lid] = (likes[lid] || 0) + 1; }
+                    } else if (mine[lid][o.cid]) {
+                        delete mine[lid][o.cid];
+                        likes[lid] = Math.max(0, (likes[lid] || 0) - 1);
+                    }
+                }
+            }
+
+            function onEvs(evs) {
+                for (var i = 0; i < evs.length; i++) {
+                    var e = evs[i];
+                    if (!e || !e.id || seen[e.id]) continue;
+                    seen[e.id] = 1;
+                    if (typeof e.time === "number" && e.time > since) since = e.time;
+                    var o = null;
+                    try { o = JSON.parse(e.message || ""); } catch (er) { o = null; }
+                    if (o && o.t === "chat") applyEv(o);
+                }
+            }
+
+            function cacheGet(sinceVal, timeout, cb) {
+                var settled = false, to = null;
+                function fin(res) { if (settled) return; settled = true; if (to) clearTimeout(to); cb(res); }
+                try {
+                    var x = new XMLHttpRequest();
+                    x.open("GET", BASE + "/" + TOPIC + "/json?poll=1&since=" + sinceVal + "&q=" + (new Date().getTime()), true);
+                    x.onreadystatechange = function () {
+                        if (x.readyState !== 4) return;
+                        if (x.status === 200) {
+                            var txt = String(x.responseText || ""), out = [], ls = txt.split("\n"), i, e;
+                            for (i = 0; i < ls.length; i++) {
+                                if (!ls[i]) continue;
+                                try { e = JSON.parse(ls[i]); } catch (e2) { continue; }
+                                if (e && e.event === "message") out.push(e);
+                            }
+                            fin(out);
+                        } else fin(null);
+                    };
+                    x.send();
+                    to = setTimeout(function () { fin(null); }, timeout);
+                } catch (e) { fin(null); }
+            }
+
+            function openStream() {
+                if (OFF) return;
+                if (stream) { try { stream.abort(); } catch (e) {} stream = null; }
+                var pos = 0;
+                try {
+                    var x = new XMLHttpRequest();
+                    stream = x;
+                    x.open("GET", BASE + "/" + TOPIC + "/json?since=" + Math.max(0, since - 8) + "&q=" + (new Date().getTime()), true);
+                    x.onreadystatechange = function () {
+                        if (x.readyState >= 3 && (x.status === 200 || x.status === 0)) {
+                            var txt = x.responseText || "", end = txt.lastIndexOf("\n");
+                            if (end >= pos) {
+                                var ls = txt.substring(pos, end).split("\n"), i, e, evs = [];
+                                pos = end + 1;
+                                for (i = 0; i < ls.length; i++) {
+                                    if (!ls[i]) continue;
+                                    try { e = JSON.parse(ls[i]); } catch (e2) { continue; }
+                                    if (e && e.event === "message") evs.push(e);
+                                }
+                                onEvs(evs);
+                            }
+                        }
+                        if (x.readyState === 4) {
+                            stream = null;
+                            if (!OFF) streamRetry(x.status === 200 ? 1200 : 6000);
+                        }
+                    };
+                    x.send();
+                } catch (e) { stream = null; if (!OFF) streamRetry(6000); }
+            }
+            function streamRetry(delay) {
+                if (streamTO) { try { clearTimeout(streamTO); } catch (e) {} }
+                streamTO = setTimeout(function () { streamTO = null; if (!OFF) openStream(); }, delay);
+            }
+
+            function flushQ(res) {
+                var q = bootQ; bootQ = [];
+                for (var i = 0; i < q.length; i++) {
+                    if (res === null) { try { q[i].cb(null); } catch (e) {} continue; }
+                    try { handle(q[i].params, q[i].cb); } catch (e) { try { q[i].cb(null); } catch (e2) {} }
+                }
+            }
+            function boot() {
+                if (ready || booting || OFF) return;
+                booting = true;
+                cacheGet(0, 12000, function (evs) {
+                    booting = false;
+                    if (evs === null) {
+                        bootFailAt = new Date().getTime();
+                        note("облачный чат недоступен — резерв: прямая связь");
+                        flushQ(null);
+                        return;
+                    }
+                    ready = true;
+                    onEvs(evs);
+                    openStream();
+                    if (!resvTimer) resvTimer = setInterval(function () {
+                        if (OFF) { clearInterval(resvTimer); resvTimer = null; return; }
+                        cacheGet(Math.max(0, since - 4), 9000, function (evs2) { if (evs2) onEvs(evs2); });
+                    }, RESV);
+                    flushQ();
+                });
+            }
+
+            function publishEv(o, cb) {
+                var body;
+                try { body = JSON.stringify(o); } catch (e) { cb(false); return; }
+                if (body.length > 3600) { note("сообщение слишком большое для облака"); cb(false); return; }
+                var settled = false, myTO = null;
+                function fin(res) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; } cb(res); }
+                function attempt(again) {
+                    try {
+                        var x = new XMLHttpRequest();
+                        x.open("POST", BASE + "/" + TOPIC, true);
+                        x.onreadystatechange = function () {
+                            if (x.readyState !== 4 || settled) return;
+                            if (x.status === 200) { fin(true); return; }
+                            if (again && (x.status === 429 || x.status === 0)) {
+                                var ra = 0;
+                                try { ra = parseInt(x.getResponseHeader("Retry-After"), 10) || 0; } catch (e1) {}
+                                note("облако просит подождать — повтор публикации");
+                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000));
+                                return;
+                            }
+                            fin(false);
+                        };
+                        x.send(body);
+                        if (myTO) { try { clearTimeout(myTO); } catch (e3) {} }
+                        myTO = setTimeout(function () { fin(false); }, 12000);
+                    } catch (e) { fin(false); }
+                }
+                attempt(true);
+            }
+
+            function handle(params, cb) {
+                if (OFF) { cb(null); return; }
+                var pr = parseQ(params);
+                if (!pr.op) { cb(null); return; }
+                var op = pr.op, kv = pr.kv;
+                if (op === "chatsend") {
+                    var name = escPipe(kv.name || "").slice(0, 50);
+                    var txt = escPipe(kv.text || "").slice(0, 500);
+                    if (!name && !txt) { cb({ ok: false, err: "Пустое сообщение" }); return; }
+                    seq = (seq + 1) % 100;
+                    var id = (new Date().getTime()) * 100 + seq;
+                    var line = [id, ++rev, hhmm(new Date()), name, cid, kv.reply || 0, "", "", txt].join("|");
+                    names[cid] = name;
+                    msgs.push(line); prune();
+                    publishEv({ t: "chat", ev: "send", id: id, cid: cid, line: line }, function (ok) {
+                        if (ok) cb({ ok: true }); else cb({ ok: false, err: "Не удалось отправить" });
+                    });
+                    return;
+                }
+                if (op === "chatcheck") {
+                    var nm = escPipe(kv.name || "");
+                    if (!nm) { cb({ ok: false }); return; }
+                    var st = "free";
+                    for (var c2 in names) if (names[c2] === nm) st = (c2 === cid ? "mine" : "busy");
+                    cb({ ok: true, st: st });
+                    return;
+                }
+                if (op === "chatedit" || op === "chatdel") {
+                    var fid = String(kv.id || ""), ok2 = false;
+                    for (var j = 0; j < msgs.length; j++) {
+                        var p2 = String(msgs[j]).split("|");
+                        if (p2[0] === fid && p2[4] === cid) {
+                            p2[1] = ++rev;
+                            p2[6] = flag(p2[6], op === "chatedit" ? "ed" : "del");
+                            if (op === "chatedit") p2[8] = escPipe(kv.text || "").slice(0, 500);
+                            msgs[j] = p2.join("|");
+                            ok2 = true; break;
+                        }
+                    }
+                    if (!ok2) { cb({ ok: false, err: "Сообщение не найдено" }); return; }
+                    publishEv({ t: "chat", ev: op === "chatedit" ? "edit" : "del", id: fid, cid: cid, text: kv.text || "" }, function (ok3) {
+                        cb(ok3 ? { ok: true } : { ok: false, err: "Не удалось опубликовать" });
+                    });
+                    return;
+                }
+                if (op === "chatlike") {
+                    var lid2 = String(kv.id || ""), act = kv.act;
+                    if (!mine[lid2]) mine[lid2] = {};
+                    if (act === "on") {
+                        if (!mine[lid2][cid]) { mine[lid2][cid] = 1; likes[lid2] = (likes[lid2] || 0) + 1; }
+                    } else if (mine[lid2][cid]) {
+                        delete mine[lid2][cid];
+                        likes[lid2] = Math.max(0, (likes[lid2] || 0) - 1);
+                    }
+                    publishEv({ t: "chat", ev: "like", id: lid2, cid: cid, act: act || "on" }, function (ok4) {
+                        cb(ok4 ? { ok: true, likes: likes[lid2] || 0, mine: act === "on" } : { ok: false, err: "Не удалось отправить" });
+                    });
+                    return;
+                }
+                if (op === "chatpoll") {
+                    var after = +kv.after || 0, rvv = +kv.rev || 0, m = [], i2;
+                    if (rvv !== rev) {
+                        for (i2 = Math.max(0, msgs.length - 150); i2 < msgs.length; i2++) m.push(msgs[i2]);
+                    } else {
+                        for (i2 = 0; i2 < msgs.length; i2++) if (parseInt(String(msgs[i2]).split("|")[0], 10) > after) m.push(msgs[i2]);
+                    }
+                    var lStr = "", mineStr = "";
+                    for (var l3 in likes) lStr += (lStr ? ";" : "") + l3 + ":" + likes[l3];
+                    for (var l4 in mine) if (mine[l4] && mine[l4][cid]) mineStr += (mineStr ? "," : "") + l4;
+                    cb({ ok: true, sid: cid, ph: "", l: lStr, mine: mineStr, m: m, phd: {} });
+                    return;
+                }
+                cb(null);
+            }
+
+            return {
+                req: function (params, cb) {
+                    if (OFF) { cb(null); return; }
+                    if (booting) { bootQ.push({ params: params, cb: cb }); return; }
+                    if (!ready) {
+                        if (bootFailAt && (new Date().getTime()) - bootFailAt < 15000) { cb(null); return; }
+                        boot();
+                        bootQ.push({ params: params, cb: cb });
+                        return;
+                    }
+                    try { handle(params, cb); } catch (e) { cb(null); }
+                },
+                off: function () { return OFF; },
+                stop: function () {
+                    OFF = true;
+                    if (streamTO) { try { clearTimeout(streamTO); } catch (e) {} streamTO = null; }
+                    if (stream) { try { stream.abort(); } catch (e) {} stream = null; }
+                    if (resvTimer) { clearInterval(resvTimer); resvTimer = null; }
+                }
+            };
+        }
+        var NTchat = makeNTChat();
+        window.NTCHAT = NTchat;
+/*NTCHAT-END*/
         /* ==================================================
            ШАХМАТЫ
            ================================================== */
