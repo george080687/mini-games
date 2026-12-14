@@ -15,7 +15,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="stylesheet" type="text/css" href="site.css" />
     <style>
-    /* ---------- мобильная нормализация v7.4.2: одинаковый вид на всех телефонах ----------
+    /* ---------- мобильная нормализация v7.4.3: одинаковый вид на всех телефонах ----------
        1) text-size-adjust — Safari на iOS и некоторые Android-браузеры самовольно
           увеличивают текст (по-разному на разных устройствах) — запрещаем;
        2) font-size 16px у полей на мобильных — iOS иначе зумит страницу при фокусе на поле;
@@ -28,7 +28,10 @@
         text-size-adjust: 100%;
     }
     button, input, select, textarea, a { touch-action: manipulation; }
-    img, video, canvas, svg { max-width: 100%; }
+    img, video, svg { max-width: 100%; }
+    /* канвасы игр не сжимаются глобально: их масштаб задаёт сам сайт (scale в мобильных правилах),
+       иначе ловля мячей уменьшается дважды — v7.4.3 */
+    canvas { max-width: none; }
     /* ---------- шахматные фигуры: векторные (SVG) — одинаковая форма и цвет на всех платформах
        (юникод-глифы на iOS рисовались эмодзи, у Apple и Google разные начертания).
        Цвет задаёт span .pc.white/.pc.black через currentColor; штрихи-детали — по цвету фигуры. ---------- */
@@ -941,7 +944,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.2 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.3 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
