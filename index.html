@@ -272,7 +272,7 @@
                         <div class="her-left">
                             <canvas id="herCanvas" width="640" height="320"></canvas>
                             <div class="her-row">
-                                <button type="button" id="herStart" style="background:#dff5df;border-color:#5a9a5a;font-weight:bold; color:Black;">Начать игру</button>
+                                <button type="button" id="herStart" style="background:#dff5df;border-color:#5a9a5a;font-weight:bold;color:Black;">Начать игру</button>
                                 <button type="button" id="herPause">Пауза</button>
                                 <label style="font-size:13px;"><input type="checkbox" id="herMusic" checked="checked" /> Музыка</label>
                                 <button type="button" id="herSave">Сохранить и выйти</button>
@@ -944,7 +944,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.5 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.6 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -5848,6 +5848,42 @@ window.__selectGame = function (id) {
         document.getElementById("chatPhX").onclick = clearPh;
         phBtn.addEventListener("click", function () { fileInput.click(); });
         fileInput.addEventListener("change", pickPhoto);
+        msgInput.addEventListener("paste", function (e) {
+            var items = e.clipboardData && e.clipboardData.items;
+            if (!items) return;
+            for (var i = 0; i < items.length; i++) {
+                if (items[i].type && items[i].type.indexOf("image/") === 0) {
+                    var f = items[i].getAsFile();
+                    if (f) {
+                        e.preventDefault();
+                        try {
+                            var dt = new DataTransfer();
+                            dt.items.add(f);
+                            fileInput.files = dt.files;
+                            pickPhoto();
+                        } catch (err) {
+                            phError("Вставка фото не поддерживается в этом браузере");
+                        }
+                    }
+                    return;
+                }
+            }
+        });
+        box.addEventListener("dragover", function (e) { e.preventDefault(); });
+        box.addEventListener("drop", function (e) {
+            e.preventDefault();
+            var fs = e.dataTransfer && e.dataTransfer.files;
+            if (fs && fs[0]) {
+                try {
+                    var dt2 = new DataTransfer();
+                    dt2.items.add(fs[0]);
+                    fileInput.files = dt2.files;
+                    pickPhoto();
+                } catch (err) {
+                    phError("Перетаскивание не поддерживается в этом браузере");
+                }
+            }
+        });
         function phError(msg) {
             phHint.style.display = "";
             phHint.style.color = "#dc2626";
