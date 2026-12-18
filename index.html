@@ -974,7 +974,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.14 · шахматы/нарды/чат/личные: 6 облаков, быстрый старт с последнего облака" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.15 · шахматы/нарды/чат/личные: 6 облаков, защита имени, быстрый старт" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -5855,7 +5855,13 @@ window.__selectGame = function (id) {
             if (!name || (!msg && !phTok)) return;
             var now = new Date().getTime();
             if (now - lastSend < 1000) return;
-            lastSend = now;
+            chatReq("chatcheck&name=" + encodeURIComponent(name), function (ck) {
+                if (ck && ck.ok && ck.st === "busy") { showErr("Имя «" + name + "» занято другим участником — смените имя"); return; }
+                sendGo(name, msg);
+            });
+        }
+        function sendGo(name, msg) {
+            lastSend = new Date().getTime();
             localStorage.setItem("chatName", name);
             if (editTarget > 0) {
                 var eid = editTarget;
