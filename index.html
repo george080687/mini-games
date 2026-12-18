@@ -56,6 +56,27 @@
         /* Статическая версия: все серверные функции (чат, переписка, сетевые
            партии) работают через основной сервер. Адрес можно поменять здесь. */
         window.SERVER_API_URL = "WebForm4.aspx";
+        (function () {
+            var bases = ["https://ntfy.sh", "https://ntfy.adminforge.de", "https://ntfy.envs.net", "https://ntfy.mzte.de", "https://ntfy.hostux.net", "https://ntfy.tedomum.fr"];
+            var i = 0;
+            function tryNext() {
+                if (i >= bases.length) return;
+                var done = false;
+                try {
+                    var x = new XMLHttpRequest();
+                    x.open("GET", bases[i] + "/v1/health", true);
+                    x.onreadystatechange = function () {
+                        if (x.readyState !== 4 || done) return;
+                        done = true;
+                        if (x.status === 200) { window.__MGS_BASE = bases[i]; return; }
+                        i++; setTimeout(tryNext, 200);
+                    };
+                    x.send();
+                } catch (e2) { done = true; }
+                setTimeout(function () { if (!done) { done = true; i++; tryNext(); } }, 4000);
+            }
+            tryNext();
+        })();
     </script>
   </head>
 <body>
@@ -944,7 +965,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.8 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.9 · шахматы/нарды/чат/личные: 6 облаков с автопереключением" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -999,7 +1020,8 @@
            Резерв: прямая связь (Trystero). */
         var NT = (function () {
             "use strict";
-            var BASE = "https://ntfy.sh";
+            var BASE = window.__MGS_BASE || "https://ntfy.sh";
+            (function () { var tb = setInterval(function () { var nb = window.__MGS_BASE; if (nb && nb !== BASE) { BASE = nb; clearInterval(tb); } }, 300); })();
             var MAXMSG = 3200;
             var BEACON = 300000, RESV = 15000;
             var fails = 0, OFF = false;
@@ -1387,7 +1409,8 @@
 /*NTCHAT-START*/
         /* ---------- NT v7.3.6 — облачный общий чат (ntfy.sh): без хаба, широковещательно; фото — только вложением (облако), без прямого запасного пути; счётчик и автоудаление фото убраны; NT-опрос не чистит память фото; v7.4: личные сообщения — отдельный облачный модуль NTPM ---------- */
         function makeNTChat() {
-            var BASE = "https://ntfy.sh";
+            var BASE = window.__MGS_BASE || "https://ntfy.sh";
+            (function () { var tb = setInterval(function () { var nb = window.__MGS_BASE; if (nb && nb !== BASE) { BASE = nb; clearInterval(tb); } }, 300); })();
             var TOPIC = "mgs-chat-v2";
             var RESV = 15000;
             var cid = "c" + Math.random().toString(36).slice(2, 10);
@@ -1733,7 +1756,8 @@
         /*NTPM-START*/
         /* ---------- NTPM v7.4 — облачные личные сообщения (ntfy.sh): без хаба, отдельный топик на диалог; история — в кэше облака 12 ч; работает без открытой вкладки «хоста» ---------- */
         function makePMChat() {
-            var BASE = "https://ntfy.sh";
+            var BASE = window.__MGS_BASE || "https://ntfy.sh";
+            (function () { var tb = setInterval(function () { var nb = window.__MGS_BASE; if (nb && nb !== BASE) { BASE = nb; clearInterval(tb); } }, 300); })();
             var TOPIC = "";
             var cid = "p" + Math.random().toString(36).slice(2, 10);
             var seq = 0, since = 0, queue = [], seen = {};
