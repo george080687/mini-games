@@ -891,14 +891,14 @@
                     window.NTCHAT.req("mediaup&data=" + encodeURIComponent(dataUrl), function (d) {
                         if (d && d.ok && d.tok) { PN.photos[d.tok] = dataUrl; cb(null, d.tok); return; }
                         if (++ntTries < 3) { setTimeout(tryNT, 2000); return; }
-                        cb("Не удалось загрузить фото");
+                        cb(d && d.err ? String(d.err) : "Не удалось загрузить фото");
                     });
                     return;
                 } catch (e) {}
                 cb("Не удалось загрузить фото");
             }
             if (window.NTCHAT && !window.NTCHAT.off()) { tryNT(); return; }
-            cb("Не удалось загрузить фото");
+            cb("Чат недоступен — нет связи с облаком");
         };
         PN.mediaUpP2P = function (dataUrl, cb) {
             PN.hubEnsure(function (hs) {
@@ -944,7 +944,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.6 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.7 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1576,7 +1576,7 @@
 
             function publishAttach(u8, cb) {
                 var settled = false, myTO = null;
-                function fin(res, url) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e9) {} myTO = null; } cb(res, url || ""); }
+                function fin(res, url, why) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e9) {} myTO = null; } cb(res, url || "", why || ""); }
                 function attempt(again) {
                     if (settled) return;
                     try {
@@ -1591,20 +1591,20 @@
                                     var uu = String(d.attachment.url);
                                     if (uu.slice(0, 4) !== "http") uu = BASE + uu;
                                     fin(true, uu);
-                                } else fin(false);
+                                } else fin(false, "", "облако не вернуло ссылку на фото");
                                 return;
                             }
-                            if (again && (x.status === 429 || x.status === 0)) {
+                            if (again && (x.status === 429 || x.status === 0 || x.status >= 500)) {
                                 var ra = 0;
                                 try { ra = parseInt(x.getResponseHeader("Retry-After"), 10) || 0; } catch (e2) {}
                                 note("облако просит подождать — повтор загрузки фото");
                                 setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000));
                                 return;
                             }
-                            fin(false);
+                            fin(false, "", "облако отклонило загрузку (HTTP " + x.status + ")");
                         };
                         x.send(u8);
-                        myTO = setTimeout(function () { fin(false); }, 30000);
+                        myTO = setTimeout(function () { fin(false, "", "облако не ответило — проверьте интернет"); }, 30000);
                     } catch (e3) { fin(false); }
                 }
                 attempt(true);
@@ -1678,9 +1678,9 @@
                     var u8 = new Uint8Array(raw.length), u1;
                     for (u1 = 0; u1 < raw.length; u1++) u8[u1] = raw.charCodeAt(u1);
                     if (u8.length > 14 * 1024 * 1024) { cb({ ok: false, err: "Фото слишком большое" }); return; }
-                    publishAttach(u8, function (ok5, url) {
+                    publishAttach(u8, function (ok5, url, why) {
                         if (ok5 && url) cb({ ok: true, tok: url });
-                        else cb({ ok: false, err: "Не удалось загрузить фото" });
+                        else cb({ ok: false, err: "Не удалось загрузить фото" + (why ? " — " + why : "") });
                     });
                     return;
                 }
@@ -5901,14 +5901,14 @@ window.__selectGame = function (id) {
             var img = new Image();
             img.onload = function () {
                 try {
-                    var k = Math.min(1, 900 / Math.max(img.width, img.height));
+                    var k = Math.min(1, 1100 / Math.max(img.width, img.height));
                     var c = document.createElement("canvas");
                     c.width = Math.max(1, Math.round(img.width * k));
                     c.height = Math.max(1, Math.round(img.height * k));
                     var ctx = c.getContext("2d");
                     ctx.drawImage(img, 0, 0, c.width, c.height);
                     var dataUrl = c.toDataURL("image/jpeg", 0.85);
-                    if (Math.round(dataUrl.length * 0.75) > 350 * 1024) { phError("Фото больше 350 КБ — попробуйте другое"); return; }
+                    if (Math.round(dataUrl.length * 0.75) > 500 * 1024) { phError("Фото больше 500 КБ — попробуйте другое"); return; }
                     uploadPhoto(dataUrl, function (err, tok) {
                         if (err) { phError(err); return; }
                         phTok = tok;
