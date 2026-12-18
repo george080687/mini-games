@@ -3,7 +3,7 @@
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
     <meta charset="utf-8" />
-    <title>Мини-игры</title>
+    <title>Переписка и мини-игры</title>
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="theme-color" content="#4f6bf0" />
    <link rel="manifest" href="manifest.webmanifest">
@@ -52,94 +52,6 @@
         .chat-toolbar #chatName { flex: 1 1 auto; max-width: 100%; }
     }
     </style>
-    <style>
-    /* ---------- игровая тема v7.4.4: тёмная неоновая палитра (перекрывает site.css). ---------- */
-    :root {
-        --accent: #8b5cf6;
-        --accent-2: #22d3ee;
-        --accent-soft: #1a2140;
-        --accent-border: #3b3f7a;
-        --bg: #0b0f1a;
-        --text: #e8ecf6;
-        --muted: #9aa6bd;
-        --faint: #67708c;
-        --card: #141a2b;
-        --line: #232c44;
-        --line-strong: #303b5e;
-        --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -8px rgba(0,0,0,.55);
-        --shadow-lg: 0 4px 14px -4px rgba(0,0,0,.5), 0 18px 44px -12px rgba(0,0,0,.6);
-    }
-    body {
-        color: var(--text);
-        background:
-            radial-gradient(1100px 480px at 12% -8%, rgba(139,92,246,.16), rgba(139,92,246,0) 60%),
-            radial-gradient(900px 420px at 92% -4%, rgba(34,211,238,.12), rgba(34,211,238,0) 58%),
-            radial-gradient(800px 400px at 50% 110%, rgba(139,92,246,.08), rgba(139,92,246,0) 60%),
-            var(--bg);
-    }
-    h1 {
-        font-weight: 800;
-        letter-spacing: -.01em;
-        background: linear-gradient(92deg, #22d3ee 0%, #8b5cf6 60%, #e879f9 100%);
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
-        -webkit-text-fill-color: transparent;
-    }
-    .panel-title { color: #7f8db0; letter-spacing: .12em; }
-    .gpanel {
-        background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0) 120px), var(--card);
-        border-color: var(--line);
-        box-shadow: var(--shadow);
-    }
-    input[type=text], select {
-        background: #1a2136;
-        border-color: var(--line-strong);
-        color: var(--text);
-    }
-    input[type=text]:focus, select:focus {
-        border-color: var(--accent);
-        box-shadow: 0 0 0 3px rgba(139,92,246,.22);
-    }
-    input[type=submit], button, select {
-        background: linear-gradient(135deg, #8b5cf6, #6366f1);
-        border: none;
-        color: #fff;
-        box-shadow: 0 4px 14px -6px rgba(139,92,246,.55);
-    }
-    input[type=submit]:hover, button:hover {
-        filter: brightness(1.12);
-        box-shadow: 0 6px 20px -6px rgba(139,92,246,.75);
-    }
-    .chat-msg, .pm-msg {
-        background: #171d30;
-        border-color: var(--line);
-    }
-    .chat-msg .chat-like { background: #1e2540; }
-    .chat-toggle-btn {
-        background: linear-gradient(135deg, #22d3ee, #8b5cf6);
-        border: none;
-        color: #071019;
-        font-weight: 700;
-    }
-    #gamesMenu .menu-close, .menu-items button,
-    .catch-mobile-panel button, .defend-toolbar button,
-    #defendMobilePanel button, #defendMobilePanel .def-fire {
-        background: #1a2136;
-        border-color: var(--line-strong);
-        color: var(--text);
-    }
-    #defendMobilePanel .def-fire { border-color: #b45309; color: #fdba74; }
-    #herCanvas { background: #101624; }
-    #herLog div.h-warn { background: #2a1b1b; border-color: #6b2f2f; color: #f6b6b6; }
-    #herLog div.h-sum { background: #14211b; border-color: #2f7a4d; color: #a8ecc2; }
-    .gdesc-window { background: var(--card); border-color: var(--line); }
-    .gdesc-close { background: #1a2136; border-color: var(--line-strong); color: var(--text); }
-    .site-footer { color: var(--faint); }
-    .site-footer a { color: #22d3ee; background: var(--card); }
-    ::-webkit-scrollbar { background: #101624; }
-    ::-webkit-scrollbar-thumb { background: #2c375a; border-radius: 5px; }
-    </style>
     <script type="text/javascript">
         /* Статическая версия: все серверные функции (чат, переписка, сетевые
            партии) работают через основной сервер. Адрес можно поменять здесь. */
@@ -149,7 +61,7 @@
 <body>
     <div id="form1">
 
-        <h1>Мини-игры</h1>
+        <h1>Переписка и мини-игры</h1>
 
         <!-- ИГРОВОЕ МЕНЮ -->
         <div class="gpanel visible" id="gamesMenu">
@@ -220,8 +132,8 @@
                     <span id="netInfo"></span>
                 </div>
                 <div id="netChatBox" style="display:none;max-width:640px;margin:0 auto;">
-                    <div style="font-weight:bold;margin:8px 0 4px;color:var(--muted);">Переписка с соперником</div>
-                    <div id="netChatLog" style="max-height:160px;overflow-y:auto;border:1px solid var(--line);background:var(--card);padding:6px;font-size:13px;margin-bottom:6px;"></div>
+                    <div style="font-weight:bold;margin:8px 0 4px;color:#46505c;">Переписка с соперником</div>
+                    <div id="netChatLog" style="max-height:160px;overflow-y:auto;border:1px solid #d7dce2;background:#fff;padding:6px;font-size:13px;margin-bottom:6px;"></div>
                     <input type="text" id="netChatInput" maxlength="300" style="max-width:420px;" placeholder="Сообщение сопернику..." />
                     <button type="button" id="netChatSend">Отправить</button>
                     <div class="hint">Переписка видна только участникам этой партии. Кнопка «Музыка» над доской работает в любом режиме — тихий эмбиент, играет до выключения или конца партии.</div>
@@ -318,8 +230,8 @@
                     <button type="button" id="nardNetJoin">Присоединиться</button>
                 </div>
                 <div id="nardChatBox" style="display:none;max-width:700px;margin:0 auto;">
-                    <div style="font-weight:bold;margin:8px 0 4px;color:var(--muted);">Переписка с соперником</div>
-                    <div id="nardChatLog" style="max-height:160px;overflow-y:auto;border:1px solid var(--line);background:var(--card);padding:6px;font-size:13px;margin-bottom:6px;"></div>
+                    <div style="font-weight:bold;margin:8px 0 4px;color:#46505c;">Переписка с соперником</div>
+                    <div id="nardChatLog" style="max-height:160px;overflow-y:auto;border:1px solid #d7dce2;background:#fff;padding:6px;font-size:13px;margin-bottom:6px;"></div>
                     <input type="text" id="nardChatInput" maxlength="300" style="max-width:420px;" placeholder="Сообщение сопернику..." />
                     <button type="button" id="nardChatSend">Отправить</button>
                     <div class="hint">Переписка видна только участникам этой партии. У нардов свой мотив — тихий, играет до выключения.</div>
@@ -360,7 +272,7 @@
                         <div class="her-left">
                             <canvas id="herCanvas" width="640" height="320"></canvas>
                             <div class="her-row">
-                                <button type="button" id="herStart" style="background:#123122;border-color:#2f7a4d;font-weight:bold;">Начать игру</button>
+                                <button type="button" id="herStart" style="background:#dff5df;border-color:#5a9a5a;font-weight:bold;">Начать игру</button>
                                 <button type="button" id="herPause">Пауза</button>
                                 <label style="font-size:13px;"><input type="checkbox" id="herMusic" checked="checked" /> Музыка</label>
                                 <button type="button" id="herSave">Сохранить и выйти</button>
@@ -1032,7 +944,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.4 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.3 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -6209,7 +6121,7 @@ window.__selectGame = function (id) {
         })();
     </script>
      <footer class="site-footer">
-        <span class="site-footer-caption">Мини-игры</span>
+        <span class="site-footer-caption">Переписка и мини-игры</span>
         <a href="https://dzen.ru/id/5f572502b7204709f04ab67c?donate=true" target="_blank" rel="noopener">&#10084;&#65039; Поддержать автора на Дзене</a>
     </footer>
 
