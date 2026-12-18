@@ -3,7 +3,7 @@
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
     <meta charset="utf-8" />
-    <title>Мини-игры</title>
+    <title>Переписка и мини-игры</title>
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="theme-color" content="#4f6bf0" />
    <link rel="manifest" href="manifest.webmanifest">
@@ -83,7 +83,7 @@
 <body>
     <div id="form1">
 
-        <h1>Мини-игры</h1>
+        <h1>Переписка и мини-игры</h1>
 
         <!-- ИГРОВОЕ МЕНЮ -->
         <div class="gpanel visible" id="gamesMenu">
@@ -294,7 +294,7 @@
                         <div class="her-left">
                             <canvas id="herCanvas" width="640" height="320"></canvas>
                             <div class="her-row">
-                                <button type="button" id="herStart" style="background:#dff5df;border-color:#5a9a5a;font-weight:bold;color:Black;">Начать игру</button>
+                                <button type="button" id="herStart" style="background:#dff5df;border-color:#5a9a5a;font-weight:bold;">Начать игру</button>
                                 <button type="button" id="herPause">Пауза</button>
                                 <label style="font-size:13px;"><input type="checkbox" id="herMusic" checked="checked" /> Музыка</label>
                                 <button type="button" id="herSave">Сохранить и выйти</button>
@@ -468,6 +468,11 @@
         var PN = { ready: false, loading: false, waiters: [], failed: false, ridN: 0, loadIdx: 0,
                    errDetail: "", joinRoom: null, selfId: null, rooms: [], log: [], diag: { strat: "", lib: "" } };
         PN.photos = {};
+        (function () { try { var s = localStorage.getItem("mgsPhCache"); if (s) { var arr = JSON.parse(s); for (var t in arr) PN.photos[t] = arr[t]; } } catch (e0) {} })();
+        PN._phLast = "";
+        PN.phSave = function () { try { var s = JSON.stringify(PN.photos); if (s === PN._phLast) return; localStorage.setItem("mgsPhCache", JSON.stringify(PN.photos)); PN._phLast = s; } catch (e0) { PN._phLast = ""; try { var out = {}, any = false; for (var t in PN.photos) { var u = String(PN.photos[t]); if (u.length < 600000) { out[t] = u; any = true; } } if (any) localStorage.setItem("mgsPhCache", JSON.stringify(out)); } catch (e1) {} } };
+        PN.phSet = function (tok, url) { if (!tok || !url) return; PN.photos[tok] = url; try { PN.phSave(); } catch (e0) {} };
+        PN.phCache = function (url) { try { if (!url || String(url).indexOf("http") !== 0 || PN.photos[url]) return; fetch(url).then(function (r) { return r.blob(); }).then(function (b) { var fr = new FileReader(); fr.onload = function () { var d = String(fr.result); if (d.length < 380000) { PN.phSet(url, d); return; } try { var im = new Image(); im.onload = function () { try { var w = Math.min(im.width, 1100), h = Math.round(im.height * (w / im.width)); var cv = document.createElement("canvas"); cv.width = w; cv.height = h; cv.getContext("2d").drawImage(im, 0, 0, w, h); PN.phSet(url, cv.toDataURL("image/jpeg", 0.75)); } catch (e9) {} }; im.src = d; } catch (e8) {} }; fr.readAsDataURL(b); }).catch(function () {}); } catch (e) {} };
         PN.pmQueue = [];
         PN.pmFlush = null;
         PN.pmOnLeave = null;
@@ -966,7 +971,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.11 · шахматы/нарды/чат/личные: 6 облаков, автопереключение при сбоях" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.13 · шахматы/нарды/чат/личные: 6 облаков, автопереключение при сбоях" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -5715,6 +5720,7 @@ window.__selectGame = function (id) {
             var prev = document.getElementById("cm" + id);
             if (prev && prev.getAttribute("data-rev") === String(rev)) return;
             if (prev) prev.parentNode.removeChild(prev);
+            if (del) return;
             var own = sid && sid === mySid;
 
             var div = document.createElement("div");
@@ -5763,6 +5769,8 @@ window.__selectGame = function (id) {
                     pim.className = "chat-photo";
                     pim.alt = "фото";
                     pim.src = window.PN.photos[ph] || (String(ph).indexOf("http") === 0 ? ph : "");
+                    if (String(ph).indexOf("http") === 0 && !(window.PN && window.PN.photos && window.PN.photos[ph])) { try { PN.phCache(ph); } catch (e6) {} }
+                    if (window.PN && window.PN.phSave) { try { PN.phSave(); } catch (e6) {} }
                     pim.onclick = (function (u) { return function () { openLightbox(u); }; })(pim.src);
                     div.appendChild(pim);
                     var ptimer = document.createElement("div");
@@ -6193,7 +6201,7 @@ window.__selectGame = function (id) {
         })();
     </script>
      <footer class="site-footer">
-        <span class="site-footer-caption">Мини-игры</span>
+        <span class="site-footer-caption">Переписка и мини-игры</span>
         <a href="https://dzen.ru/id/5f572502b7204709f04ab67c?donate=true" target="_blank" rel="noopener">&#10084;&#65039; Поддержать автора на Дзене</a>
     </footer>
 
