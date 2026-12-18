@@ -89,7 +89,7 @@
                     </button>
                 </li>
                 <li>
-                    <button type="button" data-game="nards"><svg width='1em' height='1em' viewBox='0 0 24 24' style='vertical-align:-0.12em' aria-hidden='true'><rect x='2' y='3' width='20' height='18' rx='2.4' fill='#f3e3bd' stroke='#8a6d3b' stroke-width='1.2'/><rect x='11.55' y='3.7' width='0.9' height='16.6' fill='#8a6d3b' opacity='.55'/><path d='M4 4.8 L6.4 4.8 L5.2 9.4 Z' fill='#b0653a'/><path d='M7 4.8 L9.4 4.8 L8.2 9.4 Z' fill='#7a5230'/><path d='M13.6 4.8 L16 4.8 L14.8 9.4 Z' fill='#7a5230'/><path d='M16.6 4.8 L19 4.8 L17.8 9.4 Z' fill='#b0653a'/><path d='M4 19.2 L6.4 19.2 L5.2 14.6 Z' fill='#7a5230'/><path d='M7 19.2 L9.4 19.2 L8.2 14.6 Z' fill='#b0653a'/><path d='M13.6 19.2 L16 19.2 L14.8 14.6 Z' fill='#b0653a'/><path d='M16.6 19.2 L19 19.2 L17.8 14.6 Z' fill='#7a5230'/><circle cx='5.2' cy='11.4' r='1.5' fill='#262421'/><circle cx='5.2' cy='14.2' r='1.5' fill='#262421'/><circle cx='17.8' cy='12' r='1.5' fill='#fff' stroke='#555'/></svg> Короткие нарды
+                    <button type="button" data-game="nards">&#127946; Короткие нарды
                         <span class="game-desc">Партия по коду с перепиской — как в сетевых шахматах, и своя музыка</span>
                     </button>
                 </li>
@@ -891,14 +891,14 @@
                     window.NTCHAT.req("mediaup&data=" + encodeURIComponent(dataUrl), function (d) {
                         if (d && d.ok && d.tok) { PN.photos[d.tok] = dataUrl; cb(null, d.tok); return; }
                         if (++ntTries < 3) { setTimeout(tryNT, 2000); return; }
-                        cb(d && d.err ? String(d.err) : "Не удалось загрузить фото");
+                        cb("Не удалось загрузить фото");
                     });
                     return;
                 } catch (e) {}
                 cb("Не удалось загрузить фото");
             }
             if (window.NTCHAT && !window.NTCHAT.off()) { tryNT(); return; }
-            cb("Чат недоступен — нет связи с облаком");
+            cb("Не удалось загрузить фото");
         };
         PN.mediaUpP2P = function (dataUrl, cb) {
             PN.hubEnsure(function (hs) {
@@ -944,7 +944,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.7 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.3 · шахматы/нарды/чат/личные: облачный канал ntfy" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1576,7 +1576,7 @@
 
             function publishAttach(u8, cb) {
                 var settled = false, myTO = null;
-                function fin(res, url, why) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e9) {} myTO = null; } cb(res, url || "", why || ""); }
+                function fin(res, url) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e9) {} myTO = null; } cb(res, url || ""); }
                 function attempt(again) {
                     if (settled) return;
                     try {
@@ -1591,20 +1591,20 @@
                                     var uu = String(d.attachment.url);
                                     if (uu.slice(0, 4) !== "http") uu = BASE + uu;
                                     fin(true, uu);
-                                } else fin(false, "", "облако не вернуло ссылку на фото");
+                                } else fin(false);
                                 return;
                             }
-                            if (again && (x.status === 429 || x.status === 0 || x.status >= 500)) {
+                            if (again && (x.status === 429 || x.status === 0)) {
                                 var ra = 0;
                                 try { ra = parseInt(x.getResponseHeader("Retry-After"), 10) || 0; } catch (e2) {}
                                 note("облако просит подождать — повтор загрузки фото");
                                 setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000));
                                 return;
                             }
-                            fin(false, "", "облако отклонило загрузку (HTTP " + x.status + ")");
+                            fin(false);
                         };
                         x.send(u8);
-                        myTO = setTimeout(function () { fin(false, "", "облако не ответило — проверьте интернет"); }, 30000);
+                        myTO = setTimeout(function () { fin(false); }, 30000);
                     } catch (e3) { fin(false); }
                 }
                 attempt(true);
@@ -1678,9 +1678,9 @@
                     var u8 = new Uint8Array(raw.length), u1;
                     for (u1 = 0; u1 < raw.length; u1++) u8[u1] = raw.charCodeAt(u1);
                     if (u8.length > 14 * 1024 * 1024) { cb({ ok: false, err: "Фото слишком большое" }); return; }
-                    publishAttach(u8, function (ok5, url, why) {
+                    publishAttach(u8, function (ok5, url) {
                         if (ok5 && url) cb({ ok: true, tok: url });
-                        else cb({ ok: false, err: "Не удалось загрузить фото" + (why ? " — " + why : "") });
+                        else cb({ ok: false, err: "Не удалось загрузить фото" });
                     });
                     return;
                 }
@@ -5848,42 +5848,6 @@ window.__selectGame = function (id) {
         document.getElementById("chatPhX").onclick = clearPh;
         phBtn.addEventListener("click", function () { fileInput.click(); });
         fileInput.addEventListener("change", pickPhoto);
-        msgInput.addEventListener("paste", function (e) {
-            var items = e.clipboardData && e.clipboardData.items;
-            if (!items) return;
-            for (var i = 0; i < items.length; i++) {
-                if (items[i].type && items[i].type.indexOf("image/") === 0) {
-                    var f = items[i].getAsFile();
-                    if (f) {
-                        e.preventDefault();
-                        try {
-                            var dt = new DataTransfer();
-                            dt.items.add(f);
-                            fileInput.files = dt.files;
-                            pickPhoto();
-                        } catch (err) {
-                            phError("Вставка фото не поддерживается в этом браузере");
-                        }
-                    }
-                    return;
-                }
-            }
-        });
-        box.addEventListener("dragover", function (e) { e.preventDefault(); });
-        box.addEventListener("drop", function (e) {
-            e.preventDefault();
-            var fs = e.dataTransfer && e.dataTransfer.files;
-            if (fs && fs[0]) {
-                try {
-                    var dt2 = new DataTransfer();
-                    dt2.items.add(fs[0]);
-                    fileInput.files = dt2.files;
-                    pickPhoto();
-                } catch (err) {
-                    phError("Перетаскивание не поддерживается в этом браузере");
-                }
-            }
-        });
         function phError(msg) {
             phHint.style.display = "";
             phHint.style.color = "#dc2626";
@@ -5901,14 +5865,14 @@ window.__selectGame = function (id) {
             var img = new Image();
             img.onload = function () {
                 try {
-                    var k = Math.min(1, 1100 / Math.max(img.width, img.height));
+                    var k = Math.min(1, 900 / Math.max(img.width, img.height));
                     var c = document.createElement("canvas");
                     c.width = Math.max(1, Math.round(img.width * k));
                     c.height = Math.max(1, Math.round(img.height * k));
                     var ctx = c.getContext("2d");
                     ctx.drawImage(img, 0, 0, c.width, c.height);
                     var dataUrl = c.toDataURL("image/jpeg", 0.85);
-                    if (Math.round(dataUrl.length * 0.75) > 500 * 1024) { phError("Фото больше 500 КБ — попробуйте другое"); return; }
+                    if (Math.round(dataUrl.length * 0.75) > 350 * 1024) { phError("Фото больше 350 КБ — попробуйте другое"); return; }
                     uploadPhoto(dataUrl, function (err, tok) {
                         if (err) { phError(err); return; }
                         phTok = tok;
