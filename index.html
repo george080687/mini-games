@@ -60,7 +60,6 @@
             var bases = ["https://ntfy.sh", "https://ntfy.adminforge.de", "https://ntfy.envs.net", "https://ntfy.mzte.de", "https://ntfy.hostux.net", "https://ntfy.tedomum.fr"];
             window.__MGS_LIST = bases;
             var i = 0, seen = 0;
-            try { var si = bases.indexOf(localStorage.getItem("mgsBase") || ""); if (si >= 0) i = si; } catch (e0) {}
             function tryNext() {
                 if (seen >= bases.length) return;
                 seen++;
@@ -71,7 +70,7 @@
                     x.onreadystatechange = function () {
                         if (x.readyState !== 4 || done) return;
                         done = true;
-                        if (x.status === 200) { if (!window.__MGS_SWITCHED) { window.__MGS_BASE = bases[i]; try { localStorage.setItem("mgsBase", bases[i]); } catch (e1) {} } return; }
+                        if (x.status === 200) { if (!window.__MGS_SWITCHED) { window.__MGS_BASE = bases[i]; } return; }
                         i = (i + 1) % bases.length; setTimeout(tryNext, 200);
                     };
                     x.send();
@@ -79,7 +78,6 @@
                 setTimeout(function () { if (!done) { done = true; i = (i + 1) % bases.length; tryNext(); } }, 4000);
             }
             tryNext();
-            setInterval(function () { try { var cb = window.__MGS_BASE; if (cb && localStorage.getItem("mgsBase") !== cb) localStorage.setItem("mgsBase", cb); } catch (e3) {} }, 1000);
         })();
     </script>
   </head>
@@ -974,7 +972,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.18 · шахматы/нарды/чат/личные: быстрый отклик ходов, имя постоянное" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.19 · шахматы/нарды/чат/личные: единый облако-канал для всех устройств" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
