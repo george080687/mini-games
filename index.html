@@ -972,7 +972,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.21 · шахматы/нарды/чат/личные: чат готов при открытии, ходы быстрее" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.22 · шахматы/нарды/чат/личные: код партии снова пятизначный" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1315,9 +1315,8 @@
                     var pr = parseP(params);
                     if (pr.op === api.createOp) {
                         stop();
-                        var cl = "ABCDEF", bi = window.__MGS_LIST ? window.__MGS_LIST.indexOf(BASE) : -1; if (bi < 0) bi = 0;
-                        var code = cl.charAt(bi) + rnd5();
-                        var g = mkGame(api.topicPrefix + code.slice(1), api);
+                        var code = rnd5();
+                        var g = mkGame(api.topicPrefix + code, api);
                         g.role = "w"; g.sess = initSess(api, code, true);
                         cur = g;
                         publish(g, mkResp(g, "c0", api.resp(g.sess)), function () {
