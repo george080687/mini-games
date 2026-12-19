@@ -56,29 +56,8 @@
         /* Статическая версия: все серверные функции (чат, переписка, сетевые
            партии) работают через основной сервер. Адрес можно поменять здесь. */
         window.SERVER_API_URL = "WebForm4.aspx";
-        (function () {
-            var bases = ["https://ntfy.sh", "https://ntfy.adminforge.de", "https://ntfy.envs.net", "https://ntfy.mzte.de", "https://ntfy.hostux.net", "https://ntfy.tedomum.fr"];
-            window.__MGS_LIST = bases;
-            var i = 0, seen = 0;
-            function tryNext() {
-                if (seen >= bases.length) return;
-                seen++;
-                var done = false;
-                try {
-                    var x = new XMLHttpRequest();
-                    x.open("GET", bases[i] + "/v1/health", true);
-                    x.onreadystatechange = function () {
-                        if (x.readyState !== 4 || done) return;
-                        done = true;
-                        if (x.status === 200) { if (!window.__MGS_SWITCHED) { window.__MGS_BASE = bases[i]; } return; }
-                        i = (i + 1) % bases.length; setTimeout(tryNext, 200);
-                    };
-                    x.send();
-                } catch (e2) { done = true; }
-                setTimeout(function () { if (!done) { done = true; i = (i + 1) % bases.length; tryNext(); } }, 4000);
-            }
-            tryNext();
-        })();
+        window.__MGS_BASE = "https://ntfy.sh";
+        window.__MGS_LIST = ["https://ntfy.sh"];
     </script>
   </head>
 <body>
@@ -972,7 +951,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.22 · шахматы/нарды/чат/личные: код партии снова пятизначный" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.23 · шахматы/нарды/чат/личные: одно облако, пятизначные коды" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1338,22 +1317,20 @@
                         var code2 = String(pr.kv.code || "").toUpperCase();
                         if (!/^[A-Z0-9]{4,10}$/.test(code2)) { cb({ ok: false, err: "Некорректный код" }); return; }
                         var cloudIdx = "ABCDEF".indexOf(code2.charAt(0));
-                        if (code2.length >= 6 && cloudIdx >= 0 && window.__MGS_LIST && window.__MGS_LIST[cloudIdx]) { BASE = window.__MGS_LIST[cloudIdx]; window.__MGS_BASE = BASE; code2 = code2.slice(1); note("подключаюсь к облаку партии"); }
+                        if (code2.length >= 6 && cloudIdx >= 0) { code2 = code2.slice(1); }
                         var g2 = mkGame(api.topicPrefix + code2, api);
-                        var tries = 0, jc = 0;
+                        var tries = 0;
                         function joinFetch() {
                             fetchNew(g2, true, function (evs) {
                                 if (evs === null) {
-                                    if (window.__MGS_LIST && jc < window.__MGS_LIST.length) { BASE = window.__MGS_LIST[jc]; window.__MGS_BASE = BASE; jc++; setTimeout(joinFetch, 400); return; }
                                     if (++fails >= 3) OFF = true;
                                     note("облако недоступно — резерв: прямая связь");
                                     cb(null); return;
                                 }
-                                if (evs.length === 0) {
-                                    if (window.__MGS_LIST && jc < window.__MGS_LIST.length) { BASE = window.__MGS_LIST[jc]; window.__MGS_BASE = BASE; jc++; setTimeout(joinFetch, 400); return; }
-                                    jc = 0;
-                                    if (tries < 3) { tries++; setTimeout(joinFetch, 800); return; }
-                                    cb(null); return;
+                                if (evs.length === 0 && tries < 3) {
+                                    tries++;
+                                    setTimeout(joinFetch, 800);
+                                    return;
                                 }
                                 fails = 0;
                                 var best = null, i, m;
