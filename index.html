@@ -974,7 +974,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.16 · шахматы/нарды/чат/личные: имя на день, игры без переключений" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.15 · шахматы/нарды/чат/личные: 6 облаков, защита имени, быстрый старт" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1084,8 +1084,8 @@
                                 var txt = "", ra = 0;
                                 try { txt = String(x.responseText || ""); } catch (e1) {}
                                 try { ra = parseInt(x.getResponseHeader("Retry-After"), 10) || 0; } catch (e) {}
-                                if (x.status === 0) { try { note("связь с облаком пропала — повторяю попытки"); } catch (e7) {} if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; } setTimeout(function () { attempt(false); }, 5000); return; }
-                                if (++rtyN >= 3) { rtyN = 0; try { note("облако перегружено — повторяю попытки"); } catch (e7) {} if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; } setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000)); return; }
+                                if (x.status === 0) { if (baseFail(function () { attempt(false); })) return; try { note("нет связи с облаком — проверьте интернет"); } catch (e7) {} fin(false); return; }
+                                if (++rtyN >= 3) { if (baseFail(function () { attempt(false); })) { rtyN = 0; return; } try { note("облако недоступно — проверьте интернет"); } catch (e7) {} fin(false); return; }
                                 if (txt.indexOf("42905") >= 0 || txt.indexOf("daily") >= 0) note("дневной лимит облачного канала — включается резерв: прямая связь");
                                 else note("облако просит подождать — повтор публикации");
                                 if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; }
@@ -1315,9 +1315,8 @@
                     var pr = parseP(params);
                     if (pr.op === api.createOp) {
                         stop();
-                        var cl = "ABCDEF", bi = window.__MGS_LIST ? window.__MGS_LIST.indexOf(BASE) : -1; if (bi < 0) bi = 0;
-                        var code = cl.charAt(bi) + rnd5();
-                        var g = mkGame(api.topicPrefix + code.slice(1), api);
+                        var code = rnd5();
+                        var g = mkGame(api.topicPrefix + code, api);
                         g.role = "w"; g.sess = initSess(api, code, true);
                         cur = g;
                         publish(g, mkResp(g, "c0", api.resp(g.sess)), function () {
@@ -1338,8 +1337,6 @@
                     if (pr.op === api.joinOp) {
                         var code2 = String(pr.kv.code || "").toUpperCase();
                         if (!/^[A-Z0-9]{4,10}$/.test(code2)) { cb({ ok: false, err: "Некорректный код" }); return; }
-                        var cloudIdx = "ABCDEF".indexOf(code2.charAt(0));
-                        if (code2.length >= 6 && cloudIdx >= 0 && window.__MGS_LIST && window.__MGS_LIST[cloudIdx]) { BASE = window.__MGS_LIST[cloudIdx]; window.__MGS_BASE = BASE; code2 = code2.slice(1); note("подключаюсь к облаку партии"); }
                         var g2 = mkGame(api.topicPrefix + code2, api);
                         var tries = 0;
                         function joinFetch() {
@@ -1429,7 +1426,7 @@
             (function () { var tb = setInterval(function () { var nb = window.__MGS_BASE; if (nb && nb !== BASE) { BASE = nb; } }, 300); })();
             var TOPIC = "mgs-chat-v2";
             var RESV = 15000;
-            var cid = (function () { try { var d0 = new Date(), dy = d0.getFullYear() + "-" + d0.getMonth() + "-" + d0.getDate(); var st = JSON.parse(localStorage.getItem("mgsChatId") || "null"); if (st && st.day === dy && st.cid) return st.cid; var nc = "c" + Math.random().toString(36).slice(2, 10); localStorage.setItem("mgsChatId", JSON.stringify({ day: dy, cid: nc })); return nc; } catch (e0) { return "c" + Math.random().toString(36).slice(2, 10); } })(), rtyN = 0;
+            var cid = "c" + Math.random().toString(36).slice(2, 10), rtyN = 0;
             var seq = 0, rev = 0, msgs = [], likes = {}, mine = {}, names = {}, seen = {};
             var ready = false, booting = false, bootQ = [], bootFailAt = 0;
             var stream = null, streamTO = null, since = 0, fails = 0, OFF = false;
