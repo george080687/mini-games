@@ -974,7 +974,7 @@
             if (!panelBody) return;
             if (!panelOpen) { panelBody.textContent = "PN \u25CF"; return; }
             var lines = [];
-            lines.push("NT v7.4.17 · шахматы/нарды/чат/личные: имя постоянно, игры: терпеть и переключаться" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
+            lines.push("NT v7.4.18 · шахматы/нарды/чат/личные: быстрый отклик ходов, имя постоянное" + (window.NT && window.NT.off() ? " игры недоступны — резерв: прямая связь" : "") + (window.NTCHAT && window.NTCHAT.off() ? " чат недоступен — резерв: прямая связь" : "") + (PN.ready ? " · P2P резерв: " + PN.diag.strat : (PN.failed ? " · P2P резерв не загрузился" : "")));
             lines.push("API: " + (function () { if (typeof SERVER_API_URL === "undefined") return "-"; try { return new URL(SERVER_API_URL, location.href).href; } catch (e) { return SERVER_API_URL; } })());
             if (PN.diag.socks !== undefined) lines.push("релеи: открыто " + PN.diag.socksOpen + "/" + PN.diag.socks);
             for (var i = 0; i < PN.rooms.length; i++) {
@@ -1084,8 +1084,8 @@
                                 var txt = "", ra = 0, ct = 0;
                                 try { txt = String(x.responseText || ""); } catch (e1) {}
                                 try { ra = parseInt(x.getResponseHeader("Retry-After"), 10) || 0; } catch (e) {}
-                                if (x.status === 0) { if (++ct < 6) { try { note("связь с облаком пропала — повторяю попытки"); } catch (e7) {} if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; } setTimeout(function () { attempt(false); }, 5000); return; } if (baseFail(function () { attempt(false); })) { ct = 0; return; } try { note("нет связи с облаком — проверьте интернет"); } catch (e7) {} fin(false); return; }
-                                if (++ct < 8) { try { note("облако перегружено — повторяю попытки"); } catch (e7) {} if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; } setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000)); return; }
+                                if (x.status === 0) { if (++ct < 3) { try { note("связь с облаком пропала — повторяю попытки"); } catch (e7) {} if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; } setTimeout(function () { attempt(false); }, 5000); return; } if (baseFail(function () { attempt(false); })) { ct = 0; return; } try { note("нет связи с облаком — проверьте интернет"); } catch (e7) {} fin(false); return; }
+                                if (++ct < 4) { try { note("облако перегружено — повторяю попытки"); } catch (e7) {} if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; } setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000)); return; }
                                 if (baseFail(function () { attempt(false); })) { ct = 0; return; }
                                 try { note("облако недоступно — проверьте интернет"); } catch (e7) {} fin(false); return;
                                 if (txt.indexOf("42905") >= 0 || txt.indexOf("daily") >= 0) note("дневной лимит облачного канала — включается резерв: прямая связь");
