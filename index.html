@@ -3,7 +3,7 @@
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
     <meta charset="utf-8" />
-    <title>Мини-игры</title>
+    <title>Переписка и мини-игры</title>
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="theme-color" content="#4f6bf0" />
    <link rel="manifest" href="manifest.webmanifest">
@@ -83,7 +83,7 @@
 <body>
     <div id="form1">
 
-        <h1>Мини-игры</h1>
+        <h1>Переписка и мини-игры</h1>
 
         <!-- ИГРОВОЕ МЕНЮ -->
         <div class="gpanel visible" id="gamesMenu">
@@ -294,7 +294,7 @@
                         <div class="her-left">
                             <canvas id="herCanvas" width="640" height="320"></canvas>
                             <div class="her-row">
-                                <button type="button" id="herStart" style="background:#dff5df;border-color:#5a9a5a;font-weight:bold;color:black;">Начать игру</button>
+                                <button type="button" id="herStart" style="background:#dff5df;border-color:#5a9a5a;font-weight:bold;">Начать игру</button>
                                 <button type="button" id="herPause">Пауза</button>
                                 <label style="font-size:13px;"><input type="checkbox" id="herMusic" checked="checked" /> Музыка</label>
                                 <button type="button" id="herSave">Сохранить и выйти</button>
@@ -1086,7 +1086,7 @@
                                 if (txt.indexOf("42905") >= 0 || txt.indexOf("daily") >= 0) note("дневной лимит облачного канала — включается резерв: прямая связь");
                                 else note("облако просит подождать — повтор публикации");
                                 if (myTO) { try { clearTimeout(myTO); } catch (e) {} myTO = null; }
-                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000));
+                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 3000), 8000));
                                 return;
                             }
                             fin(false);
@@ -1558,7 +1558,7 @@
             function boot() {
                 if (ready || booting || OFF) return;
                 booting = true;
-                cacheGet(0, 12000, function (evs) {
+                cacheGet(0, 6000, function (evs) {
                     booting = false;
                     if (evs === null) {
                         bootFailAt = new Date().getTime();
@@ -1596,7 +1596,7 @@
                                 var ra = 0;
                                 try { ra = parseInt(x.getResponseHeader("Retry-After"), 10) || 0; } catch (e1) {}
                                 note("облако просит подождать — повтор публикации");
-                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000));
+                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 3000), 8000));
                                 return;
                             }
                             fin(false);
@@ -1635,7 +1635,7 @@
                                 var ra = 0;
                                 try { ra = parseInt(x.getResponseHeader("Retry-After"), 10) || 0; } catch (e2) {}
                                 note("облако просит подождать — повтор загрузки фото");
-                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000));
+                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 3000), 8000));
                                 return;
                             }
                             fin(false);
@@ -1741,6 +1741,7 @@
                 }
                 cb(null);
             }
+            try { boot(); } catch (eb) {}
 
             return {
                 req: function (params, cb) {
@@ -1883,7 +1884,7 @@
             function boot() {
                 if (ready || booting || OFF || !TOPIC) return;
                 booting = true;
-                cacheGet(0, 12000, function (evs) {
+                cacheGet(0, 6000, function (evs) {
                     booting = false;
                     if (evs === null) {
                         bootFailAt = new Date().getTime();
@@ -1921,7 +1922,7 @@
                                 var ra = 0;
                                 try { ra = parseInt(x.getResponseHeader("Retry-After"), 10) || 0; } catch (e1) {}
                                 note("облако просит подождать — повтор публикации");
-                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 4000), 15000));
+                                setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 3000), 8000));
                                 return;
                             }
                             fin(false);
@@ -1975,6 +1976,7 @@
                 }
                 cb(null);
             }
+            try { boot(); } catch (eb) {}
 
             return {
                 req: function (params, cb) {
@@ -1995,7 +1997,7 @@
                         if (!code2 || code2.length < 4) { cb({ ok: false, err: "Введите ключ диалога" }); return; }
                         reset("mgs-pm-" + code2);
                         booting = true;
-                        cacheGet(0, 12000, function (evs) {
+                        cacheGet(0, 6000, function (evs) {
                             booting = false;
                             if (evs === null) { bootFailAt = new Date().getTime(); note("облако недоступно"); cb({ ok: false, err: "Не удалось подключиться" }); return; }
                             ready = true;
@@ -5810,7 +5812,7 @@ window.__selectGame = function (id) {
             box.scrollTop = box.scrollHeight;
             if (!own && !prev) {
                 if (chatLoaded) msgSound();
-                if (document.hidden || !document.hasFocus()) { unread++; applyBadge(); }
+                if (!chatOpen) { unread++; applyBadge(); }
             }
         }
         function renderList(list) {
@@ -5982,23 +5984,15 @@ window.__selectGame = function (id) {
             }
         }
         function schedulePhTimer(el, tok) {
+            try { el.style.display = "none"; } catch (e) {}
             return; /* счётчик и автоудаление фото по таймеру убраны */
         }
         function updatePhTimerText(el) {
             var exp = parseInt(el.getAttribute("data-exp"), 10) || 0;
             var left = Math.floor((exp - (new Date().getTime())) / 1000);
             if (left <= 0) {
-                var msg = el.parentNode;
-                if (msg) {
-                    msg.removeChild(el);
-                    var imgs = msg.getElementsByTagName("img");
-                    for (var i = imgs.length - 1; i >= 0; i--) if (imgs[i].className === "chat-photo") imgs[i].parentNode.removeChild(imgs[i]);
-                    var gone = document.createElement("div");
-                    gone.className = "chat-text chat-text-del";
-                    gone.textContent = "Фото удалено";
-                    msg.appendChild(gone);
-                }
-                return;
+                el.style.display = "none";
+                return; /* автоудаление фото отключено */
             }
             var tleft = left + " с";
             if (left >= 3600) tleft = Math.floor(left / 3600) + " ч " + Math.floor((left % 3600) / 60) + " мин";
@@ -6009,7 +6003,7 @@ window.__selectGame = function (id) {
             var list = document.getElementsByClassName("chat-ph-timer");
             for (var i = list.length - 1; i >= 0; i--) updatePhTimerText(list[i]);
         }
-        setInterval(updatePhTimers, 1000);
+        /* таймеры фото отключены: удаляющее фото поведение убранo */
         /* лайтбокс */
         var lightbox = null;
         function openLightbox(src) {
@@ -6201,7 +6195,7 @@ window.__selectGame = function (id) {
         })();
     </script>
      <footer class="site-footer">
-        <span class="site-footer-caption">Мини-игры</span>
+        <span class="site-footer-caption">Переписка и мини-игры</span>
         <a href="https://dzen.ru/id/5f572502b7204709f04ab67c?donate=true" target="_blank" rel="noopener">&#10084;&#65039; Поддержать автора на Дзене</a>
     </footer>
 
