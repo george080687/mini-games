@@ -886,9 +886,9 @@
             var useNT = !!(window.NTCHAT && !window.NTCHAT.off());
             if (useNT && (cmd === "chatsend" && String(params).indexOf("ph=") >= 0 && String(params).indexOf("ph=http") < 0)) useNT = false;
             if (useNT) {
-                try { window.NTCHAT.req(params, function (d) { if (d) cb(d); else PN.hubReqTryP2P(params, cb, n); }); return; } catch (e) {}
+                try { window.NTCHAT.req(params, function (d) { if (d) cb(d); else cb(null); }); return; } catch (e) {}
             }
-            PN.hubReqTryP2P(params, cb, n);
+            cb(null);
         };
         PN.hubReqTryP2P = function (params, cb, n) {
             PN.hubEnsure(function (hs) {
