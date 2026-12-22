@@ -913,10 +913,11 @@
         };
         PN.mediaUp = function (dataUrl, cb) {
             var ntTries = 0;
+            var myTO = setTimeout(function () { ntTries = 99; cb("\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044c \u0444\u043e\u0442\u043e (\u043e\u0436\u0438\u0434\u0430\u043d\u0438\u0435 \u043a\u0430\u043d\u0430\u043b\u0430 \u043f\u0440\u0435\u0432\u044b\u0441\u0438\u043b\u043e 25 \u0441\u0435\u043a)"); }, 25000);
             function tryNT() {
                 try {
                     window.NTCHAT.req("mediaup&data=" + encodeURIComponent(dataUrl), function (d) {
-                        if (d && d.ok && d.tok) { PN.photos[d.tok] = dataUrl; cb(null, d.tok); return; }
+                        if (d && d.ok && d.tok) { try { clearTimeout(myTO); } catch (eM) {} PN.photos[d.tok] = dataUrl; cb(null, d.tok); return; }
                         if (++ntTries < 10) { setTimeout(tryNT, 2000); return; } /* до ~20 с ждём готовность канала */
                         cb("Не удалось загрузить фото");
                     });
@@ -1610,14 +1611,16 @@
             }
 
             function publishAttach(u8, cb) {
-                var PH_UP = "https://ntfy.envs.net"; /* вложения: без Cloudflare-403 */
+                var PH_UPS = ["https://ntfy.envs.net", "https://ntfy.hostux.net", "https://ntfy.adminforge.de", "https://ntfy.sh", "https://ntfy.tedomum.fr"];
+                var phUpIdx = 0;
+                function PH_UP() { return PH_UPS[Math.min(phUpIdx, PH_UPS.length - 1)]; } /* вложения: перебор облаков */
                 var settled = false, myTO = null;
                 function fin(res, url) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e9) {} myTO = null; } cb(res, url || ""); }
                 function attempt(again) {
                     if (settled) return;
                     try {
                         var x = new XMLHttpRequest();
-                        x.open("POST", PH_UP + "/" + TOPIC + "?filename=" + encodeURIComponent("mgs-photo-" + Math.random().toString(36).slice(2, 10) + ".jpg"), true);
+                        x.open("POST", PH_UP() + "/" + TOPIC + "?filename=" + encodeURIComponent("mgs-photo-" + Math.random().toString(36).slice(2, 10) + ".jpg"), true);
                         x.onreadystatechange = function () {
                             if (x.readyState !== 4 || settled) return;
                             if (x.status === 200) {
@@ -1639,6 +1642,7 @@
                                 setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 3000), 8000));
                                 return;
                             }
+                            if (phUpIdx < PH_UPS.length - 1) { phUpIdx++; try { note("фото: пробую следующее облако"); } catch (e6) {} attempt(again); return; }
                             fin(false);
                         };
                         x.send(u8);
