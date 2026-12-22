@@ -917,7 +917,7 @@
                 try {
                     window.NTCHAT.req("mediaup&data=" + encodeURIComponent(dataUrl), function (d) {
                         if (d && d.ok && d.tok) { PN.photos[d.tok] = dataUrl; cb(null, d.tok); return; }
-                        if (++ntTries < 3) { setTimeout(tryNT, 2000); return; }
+                        if (++ntTries < 10) { setTimeout(tryNT, 2000); return; } /* до ~20 с ждём готовность канала */
                         cb("Не удалось загрузить фото");
                     });
                     return;
