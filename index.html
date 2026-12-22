@@ -1610,7 +1610,7 @@
             }
 
             function publishAttach(u8, cb) {
-                var PH_UP = "https://ntfy.sh"; /* вложения: ntfy.sh принимает файлы */
+                var PH_UP = "https://ntfy.envs.net"; /* вложения: без Cloudflare-403 */
                 var settled = false, myTO = null;
                 function fin(res, url) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e9) {} myTO = null; } cb(res, url || ""); }
                 function attempt(again) {
