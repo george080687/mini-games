@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Тест облаков для фото</title>
+<style>body{font-family:sans-serif;max-width:700px;margin:30px auto;padding:0 16px}
+button{padding:8px 16px;margin:4px;font-size:16px}pre{background:#f4f4f4;padding:12px;white-space:pre-wrap}</style></head>
+<body>
+<h2>Тест облаков для загрузки фото</h2>
+<p>Откройте эту страницу БЕЗ VPN и нажмите «Тест». Рядом с каждым облаком появится код ответа.</p>
+<button id="go" onclick="runAll()">Тест</button>
+<pre id="out">ожидание...</pre>
+<script>
+var B = ["https://ntfy.envs.net","https://ntfy.hostux.net","https://ntfy.adminforge.de","https://ntfy.sh","https://ntfy.tedomum.fr"];
+function tryOne(b, out) {
+  var t = "mgs-test-" + Math.random().toString(36).slice(2,10);
+  var x = new XMLHttpRequest();
+  x.open("POST", b + "/" + t + "?filename=t.jpg", true);
+  x.setRequestHeader("Content-Type", "image/jpeg");
+  x.onreadystatechange = function () {
+    if (x.readyState !== 4) return;
+    out.textContent = b + " -> " + (x.status === 0 ? "НЕ ДОСТУПЕН (0)" : x.status) + (x.status === 200 ? " OK" : "");
+  };
+  x.onerror = function () { out.textContent = b + " -> ОШИБКА СЕТИ"; };
+  try { x.send(new Uint8Array([0xff,0xd8,0xff,0xe0,0x00,0x10,0x4a,0x46,0x49,0x46,0x00,0x01])); } catch(e) { out.textContent = b + " -> " + e; }
+}
+function runAll() {
+  var out = document.getElementById("out");
+  out.textContent = "";
+  for (var i = 0; i < B.length; i++) {
+    var line = document.createElement("div");
+    line.textContent = B[i] + " -> проверяю...";
+    out.appendChild(line);
+    tryOne(B[i], line);
+  }
+}
+</script></body></html>
