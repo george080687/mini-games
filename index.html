@@ -1610,13 +1610,14 @@
             }
 
             function publishAttach(u8, cb) {
+                var PH_UP = "https://ntfy.sh"; /* вложения: ntfy.sh принимает файлы */
                 var settled = false, myTO = null;
                 function fin(res, url) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e9) {} myTO = null; } cb(res, url || ""); }
                 function attempt(again) {
                     if (settled) return;
                     try {
                         var x = new XMLHttpRequest();
-                        x.open("POST", BASE + "/" + TOPIC + "?filename=" + encodeURIComponent("mgs-photo-" + Math.random().toString(36).slice(2, 10) + ".jpg"), true);
+                        x.open("POST", PH_UP + "/" + TOPIC + "?filename=" + encodeURIComponent("mgs-photo-" + Math.random().toString(36).slice(2, 10) + ".jpg"), true);
                         x.onreadystatechange = function () {
                             if (x.readyState !== 4 || settled) return;
                             if (x.status === 200) {
