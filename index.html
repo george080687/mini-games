@@ -3,7 +3,7 @@
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
     <meta charset="utf-8" />
-    <title>Мини-игры</title>
+    <title>Переписка и мини-игры</title>
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="theme-color" content="#4f6bf0" />
    <link rel="manifest" href="manifest.webmanifest">
@@ -57,7 +57,7 @@
            партии) работают через основной сервер. Адрес можно поменять здесь. */
         window.SERVER_API_URL = "WebForm4.aspx";
         (function () {
-            var bases = ["https://ntfy.tedomum.fr", "https://ntfy.adminforge.de", "https://ntfy.envs.net", "https://ntfy.mzte.de", "https://ntfy.hostux.net", "https://ntfy.sh"];
+            var bases = ["https://ntfy.tedomum.fr", "https://ntfy.adminforge.de", "https://ntfy.envs.net", "https://ntfy.hostux.net", "https://ntfy.sh"];
             window.__MGS_LIST = bases;
             var i = 0;
             function tryNext() {
@@ -83,7 +83,7 @@
 <body>
     <div id="form1">
 
-        <h1>Мини-игры</h1>
+        <h1>Переписка и мини-игры</h1>
 
         <!-- ИГРОВОЕ МЕНЮ -->
         <div class="gpanel visible" id="gamesMenu">
@@ -294,7 +294,7 @@
                         <div class="her-left">
                             <canvas id="herCanvas" width="640" height="320"></canvas>
                             <div class="her-row">
-                                <button type="button" id="herStart" style="background:#dff5df;border-color:#5a9a5a;font-weight:bold; color:Black;">Начать игру</button>
+                                <button type="button" id="herStart" style="background:#dff5df;border-color:#5a9a5a;font-weight:bold;">Начать игру</button>
                                 <button type="button" id="herPause">Пауза</button>
                                 <label style="font-size:13px;"><input type="checkbox" id="herMusic" checked="checked" /> Музыка</label>
                                 <button type="button" id="herSave">Сохранить и выйти</button>
@@ -1611,16 +1611,14 @@
             }
 
             function publishAttach(u8, cb) {
-                var PH_UPS = ["https://ntfy.envs.net", "https://ntfy.hostux.net", "https://ntfy.adminforge.de", "https://ntfy.sh", "https://ntfy.tedomum.fr"];
-                var phUpIdx = 0;
-                function PH_UP() { return PH_UPS[Math.min(phUpIdx, PH_UPS.length - 1)]; } /* вложения: перебор облаков */
+                var PH_UP = "https://ntfy.envs.net"; /* вложения: без Cloudflare-403 */
                 var settled = false, myTO = null;
                 function fin(res, url) { if (settled) return; settled = true; if (myTO) { try { clearTimeout(myTO); } catch (e9) {} myTO = null; } cb(res, url || ""); }
                 function attempt(again) {
                     if (settled) return;
                     try {
                         var x = new XMLHttpRequest();
-                        x.open("POST", PH_UP() + "/" + TOPIC + "?filename=" + encodeURIComponent("mgs-photo-" + Math.random().toString(36).slice(2, 10) + ".jpg"), true);
+                        x.open("POST", PH_UP + "/" + TOPIC + "?filename=" + encodeURIComponent("mgs-photo-" + Math.random().toString(36).slice(2, 10) + ".jpg"), true);
                         x.onreadystatechange = function () {
                             if (x.readyState !== 4 || settled) return;
                             if (x.status === 200) {
@@ -1642,7 +1640,6 @@
                                 setTimeout(function () { attempt(false); }, Math.min(Math.max(ra * 1000, 3000), 8000));
                                 return;
                             }
-                            if (phUpIdx < PH_UPS.length - 1) { phUpIdx++; try { note("фото: пробую следующее облако"); } catch (e6) {} attempt(again); return; }
                             fin(false);
                         };
                         x.send(u8);
@@ -5619,6 +5616,7 @@ window.__selectGame = function (id) {
                         if (d.mine) mine[id] = 1; else delete mine[id];
                         b.className = "chat-like" + (d.mine ? " mine" : "");
                         b.textContent = "\uD83D\uDC4D " + d.likes;
+                        poll();
                     }
                 });
             };
@@ -5874,7 +5872,7 @@ window.__selectGame = function (id) {
             if (phTok) q += "&ph=" + encodeURIComponent(phTok);
             chatReq(q, function (d) {
                 if (d && d.ok) {
-                    msgInput.value = ""; hideReply(); clearPh(); showErr(""); beep("out");
+                    msgInput.value = ""; hideReply(); clearPh(); showErr(""); beep("out"); poll();
                 } else {
                     showErr(d && d.err ? d.err : "Ошибка отправки");
                 }
@@ -6050,7 +6048,8 @@ window.__selectGame = function (id) {
         nameInput.addEventListener("change", checkNameSoon);
 
         poll();
-        setInterval(poll, 2500);
+        setInterval(poll, 1000);
+        window.addEventListener("focus", poll);
         setInterval(syncWorker, 30000);
     })();
     </script>
@@ -6200,7 +6199,7 @@ window.__selectGame = function (id) {
         })();
     </script>
      <footer class="site-footer">
-        <span class="site-footer-caption">Мини-игры</span>
+        <span class="site-footer-caption">Переписка и мини-игры</span>
         <a href="https://dzen.ru/id/5f572502b7204709f04ab67c?donate=true" target="_blank" rel="noopener">&#10084;&#65039; Поддержать автора на Дзене</a>
     </footer>
 
